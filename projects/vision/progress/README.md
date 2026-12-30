@@ -7,7 +7,7 @@
 | ESP32-S3-CAM + OV5640 | 已下单。通用 ESP32-S3 目标编译通过，缺少引脚时固件拒绝采集 | 卖家 GPIO 表、实物 PSRAM 及 USB 类型、烧录、断流和图像质量验证 |
 | Android | 调试 APK 已构建，支持后摄、外接取图、预览、本机录放、回声和模型会话 | 真机权限、蓝牙音源与播放路由、低头视角 |
 | 网关 | 本地 Kotlin 客户端与 Python 网关回声联调通过。Qwen 为默认，模拟上游已测 | 百炼北京地域授权、真实语音打断、图像与提问同步、首音延迟和账单 |
-| ECS | 已购，已在本地完成[离线安装和发布演练](../technical/ecs.md) | Workbench CLI 已安装，[RAM 策略模板](../technical/ram.html)已准备，用户已创建 AccessKey，待绑定个人变量和实测角色授权，未登录 ECS。未发布远端分支、启用定时器或配置 WSS |
+| ECS | 已购，已在本地完成[离线安装和发布演练](../technical/ecs.md) | Workbench CLI 已安装，[RAM 策略模板](../technical/ram.html)已准备，个人变量已生效，确认专用用户与角色同账号。STS 拒绝扮演角色，未登录 ECS。未发布远端分支、启用定时器或配置 WSS |
 | 产品体验 | 有验收标准和空表 | 换卡 10 轮，连续运行 30 分钟。锁屏、主动观察、长期记忆和外壳推迟 |
 
 ## 下一步
@@ -15,6 +15,8 @@
 先用手机相机做本机自检和网关回声。将 DASHSCOPE_API_KEY 安全配置到服务端，再做真实换卡问答。主板到货后按同一套题复测。不要把模拟响应计作真实识别结果。
 
 ## 记录
+
+- 2026-12-30 · 已获首次登录和 Workbench 内网规则授权。配置检查通过，STS GetCallerIdentity 确认 RAM 用户及角色所属账号匹配。官方 SDK 与 Workbench exec 均在 sts:AssumeRole 阶段返回 NoPermission。诊断为 AccountLevelIdentityBasedPolicy / ImplicitDeny。用户无权查看策略列表。请管理员检查用户的账号级授权和角色 ARN 后复测。没有登录或修改实例。
 
 - 2026-12-30 · 用户无法使用云桌面终端。已改[配置助手第五步](../technical/ram.html)，新增个人变量方式和临时配置脚本。用模拟值运行 `python3 deploy/ram_workbench.py`，Workbench v1.0.6 能加载配置。没有实际凭证，未验证云端授权，未改变服务器。后续先检查个人变量，再确认首次登录和安全组影响。
 

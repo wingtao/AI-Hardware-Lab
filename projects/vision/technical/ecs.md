@@ -23,6 +23,10 @@ docker --version
 
 首次连接可能在实例安全组添加允许 Workbench 内网来源 `100.104.0.0/16` 访问 TCP 22 的规则，先确认影响范围。验证命令为 `workbench exec -i "$INSTANCE_ID" -r cn-beijing -c 'whoami && uname -m' --output json`。CLI 默认以 root 登录，已有非特权用户时用 `-u` 指定。仅在收到目标主机的真实输出后记录连接成功。
 
+### 角色授权排查
+
+若 GetCallerIdentity 成功，但 sts:AssumeRole 返回 AccountLevelIdentityBasedPolicy 和 ImplicitDeny，在 [RAM 用户授权](https://help.aliyun.com/zh/ram/user-guide/grant-permissions-to-the-ram-user)中检查 vision-codex 是否在账号级别绑定了 VisionAssumeDeploy。该策略的默认版本仅允许对 vision-deploy 的完整 ARN 执行 sts:AssumeRole。仅创建策略不会生效。角色的信任策略和 ECS 操作权限分开核对。无需向部署用户开放 RAM 管理或策略列表权限。
+
 ## 离线安装和验证
 
 部署包面向 Linux x86_64。需要专用普通用户、可工作的 Rootless Docker、Bash、curl、flock、OpenSSL 和 Git。使用该用户运行，避免加入 root 权限的 docker 组。包内包含网关镜像，不含 Docker 引擎。可信构建机可在产品目录执行 `./deploy/package.sh "$HOME/Vision-ECS-amd64.tar.gz"`，记录输出的 SHA-256。经 Workbench 上传到部署用户主目录后核对哈希，首次解压到新建目录。

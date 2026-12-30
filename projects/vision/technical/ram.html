@@ -44,7 +44,7 @@ code{overflow-wrap:anywhere;color:#174779;background:#edf3fa;padding:2px 5px;bor
 <button data-copy="permit" disabled>复制角色权限</button>
 <p class="notice">授权范围限定到指定主机，包含执行命令的能力。Workbench 默认用户名为 root，拥有该身份可能获得该机管理员权限。RAM 不会把命令限定到项目目录。此方案适合专用测试机。</p></section>
 <section><h2>4　让用户只能扮演这个角色</h2>
-<p>再次创建自定义权限策略，命名为 <code>VisionAssumeDeploy</code>。回到用户 <code>vision-codex</code> → 新增授权 → 自定义策略，选它。无需再给用户绑定 ECS 管理权限。</p>
+<p>再次创建自定义权限策略，命名为 <code>VisionAssumeDeploy</code>。回到用户 <code>vision-codex</code> → 新增授权 → 资源范围选择「账号级别」→ 自定义策略，选它并确认授权。此策略仅允许扮演指定角色。无需再给用户绑定 ECS 管理权限。</p>
 <textarea id="assume" readonly rows="10" aria-label="用户权限"></textarea>
 <button data-copy="assume" disabled>复制用户权限</button></section>
 <section><h2>5　配置 Workbench CLI</h2>
