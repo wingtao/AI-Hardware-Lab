@@ -72,6 +72,12 @@ class Tokyo(unittest.TestCase):
         self.assertEqual(req.Username, "ubuntu")
         subprocess.run(["bash", "-n"], input=base64.b64decode(req.Content), check=True)
 
+    def test_failed_port_check_does_not_report_free(self):
+        result = subprocess.run(["bash"], input='id() { echo ubuntu; }\nss() { return 1; }\n' + tat.CHECK,
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("free", result.stdout)
+
     def test_unrelated_or_failed_task_rejected(self):
         self.task.InvocationId = "other"
         with self.assertRaises(RuntimeError):

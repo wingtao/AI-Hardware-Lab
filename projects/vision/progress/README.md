@@ -1,6 +1,6 @@
 # 随身视觉 AI 助手 · 进度
 
-**当前阶段：迁移目标已改为腾讯云东京轻量应用服务器。腾讯云个人变量已生效。查询 TAT 助手状态被 CAM 拒绝，待授予只读权限。域名仍指向北京。** [需求](../requirements/README.md) · [联调手册](../technical/setup.md) · [十轮换卡验收表](acceptance.csv)
+**当前阶段：迁移目标已改为腾讯云东京轻量应用服务器。东京实例的 TAT Linux 助手在线，已验证只读授权。尚待授权命令执行和结果查询。域名仍指向北京。** [需求](../requirements/README.md) · [联调手册](../technical/setup.md) · [十轮换卡验收表](acceptance.csv)
 
 | 模块 | 有证据的进展 | 还缺什么 |
 | --- | --- | --- |
@@ -15,6 +15,8 @@
 按[东京迁移手册](../technical/tencent.md)先确认身份、单实例授权与 TAT 在线状态，再检查 Ubuntu 版本、架构及端口。首次初始化并验证网关后才切换 vision 解析，复测 HTTPS、原生 APK 回声、Qwen 实时问答。暂不调整原服务器及其他域名。主板到货后按同一套题复测。
 
 ## 记录
+
+- 2026-12-31 · `python deploy/tencent_tat.py status` 实际确认东京目标实例助手在线。只读预检的 RunCommand 和按实例过滤的 DescribeInvocationTasks 均返回 UnauthorizedOperation，主机未执行命令。已根据返回的资源路径生成并核验独立 CAM 策略，命令执行限制到指定实例，任务查询覆盖本账号东京轻量服务器。等待关联后复测，尚未修改 DNS 或主机。预检会核对运行身份，并在 ss 查询失败时停止以免误报端口空闲。`python -B -m unittest test_tencent_tat test_publish` 通过 11 项离线检查。
 
 - 2026-12-31 · 开发环境第 9 版两个腾讯云变量均转为 ready，未手动重启。SDK 默认 CA 校验失败，改用环境提供的信任链后已收到腾讯云的真实 API 响应。`python deploy/tencent_tat.py status` 返回 UnauthorizedOperation，缺少东京轻量实例的 DescribeAutomationAgentStatus 权限。已按响应生成单独只读策略文件，未在 CAM 中创建或关联。未下发远程命令，未变更服务器或 DNS。运行 `python -B -m unittest test_tencent_tat test_publish` 通过 10 项离线测试。下一步验证子用户策略生效情况。
 

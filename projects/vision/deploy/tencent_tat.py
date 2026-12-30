@@ -19,10 +19,12 @@ REGION = "ap-tokyo"
 KEYS = ("VISION_TENCENT_SECRET_ID", "VISION_TENCENT_SECRET_KEY")
 TARGET = "VISION_TENCENT_INSTANCE_ID"
 CHECK = """set -eu
+test "$(id -un)" = ubuntu
 . /etc/os-release
 printf 'system=%s-%s arch=%s\\n' "$ID" "$VERSION_ID" "$(uname -m)"
 for port in 443 8766; do
-    if ss -H -ltn "sport = :$port" | grep -q .; then state=busy; else state=free; fi
+    listeners=$(ss -H -ltn "sport = :$port")
+    if [ -n "$listeners" ]; then state=busy; else state=free; fi
     printf 'port=%s %s\\n' "$port" "$state"
 done
 for package in caddy nginx docker; do

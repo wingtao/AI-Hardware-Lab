@@ -19,6 +19,18 @@
 
 若 status 返回 UnauthorizedOperation，先只授予查询身份所需的权限。本次查询单台轻量实例时，腾讯云返回的鉴权资源为 `qcs::lighthouse:ap-tokyo:uin/<主账号 UIN>:instance/*`。该范围覆盖这个账号的东京轻量实例，动作只允许 `name/tat:DescribeAutomationAgentStatus`。不要将相同资源范围直接套用到 RunCommand。由 CAM 管理员将策略关联到专用子用户后重新运行 status，确认在线前不下发任务。
 
+### 东京轻量实例的 CAM 范围
+
+本次在 ap-tokyo 调用腾讯云 API 得到以下鉴权资源。按动作拆分策略，保留原助手查询授权，禁止给 RunCommand 使用区域通配符。主账号 UIN、实例 ID 和密钥不入库。
+
+| 操作 | 腾讯云返回的资源 | 影响 |
+| --- | --- | --- |
+| `name/tat:DescribeAutomationAgentStatus` | `qcs::lighthouse:ap-tokyo:uin/<主账号 UIN>:instance/*` | 查询东京轻量实例的助手状态 |
+| `name/tat:RunCommand` | `qcs::lighthouse:ap-tokyo:uin/<主账号 UIN>:instance/<目标实例 ID>` | 在一台实例上执行命令，可能拥有 root 权限 |
+| `name/tat:DescribeInvocationTasks` | `qcs::lighthouse:ap-tokyo:uin/<主账号 UIN>:instance/*` | 即使请求按单实例过滤，接口仍鉴权整个东京轻量实例范围。可读取任务及输出 |
+
+不要将敏感信息写入命令或返回值。若不能接受任务查询范围，改由管理员在实例终端操作。助手在线仅代表控制通道就绪，必须以实际任务结果验证远程执行权限。
+
 ## 按需运维
 
 安装环境与应用运行环境分离。从产品目录在受信任的 Python 3.12 虚拟环境中执行。SDK 仅部署端使用，网关镜像无需腾讯云凭据。
