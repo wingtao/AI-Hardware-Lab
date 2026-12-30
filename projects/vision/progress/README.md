@@ -1,20 +1,22 @@
 # 随身视觉 AI 助手 · 进度
 
-**当前阶段：真机两种 HTTPS 测试均在 TLS 握手时断开，WSS 失败。ECS 在发送 TLS 数据前收到入向 RST，重置来源未确认。** [需求](../requirements/README.md) · [联调手册](../technical/setup.md) · [十轮换卡验收表](acceptance.csv)
+**当前阶段：阿里云查询显示 wingtao.com 未备案。暂停公网联调，先做本机和本地网关测试。TLS 重置的具体来源仍待确认。** [需求](../requirements/README.md) · [联调手册](../technical/setup.md) · [十轮换卡验收表](acceptance.csv)
 
 | 模块 | 有证据的进展 | 还缺什么 |
 | --- | --- | --- |
 | ESP32-S3-CAM + OV5640 | 已下单。通用 ESP32-S3 目标编译通过，缺少引脚时固件拒绝采集 | 卖家 GPIO 表、实物 PSRAM 及 USB 类型、烧录、断流和图像质量验证 |
 | Android | 0.3 真机复现匿名 HTTPS 握手中断。无痕浏览器访问正常 | 真机权限、蓝牙音源与播放路由、低头视角 |
 | 网关 | 本地 Kotlin 客户端与 Python 网关回声联调通过。北京专属业务空间已接通。Qwen 对蓝色测试图正确回答并返回语音 | 真实语音打断、图像与提问同步、首音延迟和账单 |
-| ECS | 北京实例已用 vision 账号运行 Rootless Docker。已验证 [Workbench 按需发布](../technical/ecs.md)、重复发布、独立引擎重启恢复、公网证书、鉴权和媒体收发 | 排查公网握手时连接重置，待验证手机网络与证书自动续签 |
+| ECS | 北京实例已用 vision 账号运行 Rootless Docker。已验证 [Workbench 按需发布](../technical/ecs.md)、重复发布、独立引擎重启恢复、公网证书、鉴权和媒体收发 | 办理 ICP 备案并确认接入后复测手机 TLS、WSS 和证书自动续签 |
 | 产品体验 | 有验收标准和空表 | 换卡 10 轮，连续运行 30 分钟。锁屏、主动观察、长期记忆和外壳推迟 |
 
 ## 下一步
 
-按 [TLS 排查流程](../technical/ecs.md#tls-握手时连接重置) 核对域名接入与云侧网络策略。处理后先用 0.3 确认匿名 HTTPS 和带口令的 WSS 均成功。连通后用后摄做回声和真实换卡问答。主板到货后按同一套题复测。不要把模拟响应计作真实识别结果。
+按[两个账号的备案准备](../technical/ecs.md#两个账号的备案准备)核对主体、域名和 ECS 资格。等待期间按[联调手册](../technical/setup.md)验证手机和本地网关。接入生效后用 0.3 确认匿名 HTTPS 和带口令的 WSS 均成功。连通后用后摄做回声和真实换卡问答。主板到货后按同一套题复测。不要把模拟响应计作真实识别结果。
 
 ## 记录
+
+- 2026-12-30 · 用户提供阿里云「查询已备案域名」结果，wingtao.com 显示「未备案」，更正早前据口头信息记录的状态。该结果明确了公网接入的前置问题，不能单独证明谁发出了 RST。本次仅更新需求、操作手册和进度，未提交备案，未改动 DNS、ECS 或 App。待核验备案主体与资源资格。
 
 - 2026-12-30 · 手机报告 0.3 的 HTTP/1.1 与默认协议检查均在 TLS 握手时被重置，WSS 也失败。临时对照 ECS 公网 TCP 443 收发元数据，未保留原始报文或地址。北京时间 23:29:48 同一出口连续三条连接首批数据均为 517 字节，约 0.1 至 0.2 毫秒后即收到首个入向 RST，实例未发出 TLS 响应。23:29:52 同一出口的浏览器无痕访问成功。23:29:55 云开发环境通过代理复测，首批 277 字节后出现相似重置，代理返回 503。仅凭时序无法归因到具体网络设备、备案或防护策略。
 - 2026-12-30 · 实例上 Caddy 为 active，通过正式域名校验证书、主机名和 HTTP/1.1 成功。`~/vision/deploy.sh check` 的健康、鉴权、帧及 PCM 回声均通过。临时观测已结束，Workbench 会话已关闭，未改服务器、证书、安全组或客户端。已准备脱敏工单草稿，未对外发送。
@@ -33,7 +35,7 @@
 - 2026-12-30 · 两台阿里云权威 DNS 和公共递归 DNS 的 A 记录均与北京 ECS 公网 IPv4 一致，无冲突的 AAAA。核对三个 Caddy 配置文件与仓库一致后启用自启，443 已监听，8766 仍仅回环。ACME TLS-ALPN-01 连接超时，开发环境外部请求收到代理 503。UFW inactive、iptables INPUT ACCEPT。RAM 角色查询安全组详情返回 Forbidden.RAM，未改安全组，实际拦截点待核实。
 - 2026-12-30 · `ORG_GRADLE_PROJECT_visionCloud=true GRADLE=gradle ./check.sh` 通过 10 项 Python 和 4 项 Kotlin 测试，包含本机 WebSocket 回声。已构建 Vision-0.1-cloud-debug.apk，通过 apksigner v2 验证。aapt2 分别核对云端版和常规版的地址资源为 wss://vision.wingtao.com 和 ws://127.0.0.1:8766。未做手机真机验收。
 
-- 2026-12-30 · 用户确认已完成阿里云备案或接入。阿里云权威 DNS 查询 vision.wingtao.com 返回 NXDOMAIN。部署角色未获 alidns:DescribeDomainRecords 和 ecs:DescribeSecurityGroupAttribute 权限，未修改 DNS 或安全组。已安装 Caddy，校验配置通过。使用临时证书在 127.0.0.1:18443 验证 TLS 1.3。健康页和无凭据请求 404，错误口令 403，带正确口令的 echo 和 live 均 101 并收到 ready。临时入口已关闭，正式服务尚未启用。
+- 2026-12-30 · 当时按用户反馈记录为已备案或接入，后由同日查询结果更正为未备案。阿里云权威 DNS 查询 vision.wingtao.com 返回 NXDOMAIN。部署角色未获 alidns:DescribeDomainRecords 和 ecs:DescribeSecurityGroupAttribute 权限，未修改 DNS 或安全组。已安装 Caddy，校验配置通过。使用临时证书在 127.0.0.1:18443 验证 TLS 1.3。健康页和无凭据请求 404，错误口令 403，带正确口令的 echo 和 live 均 101 并收到 ready。临时入口已关闭，正式服务尚未启用。
 - 2026-12-30 · 已按北京业务空间 Host 配置 Realtime，Workbench 临时加密传递百炼密钥，清除传输文件，服务端配置 0600。模型返回 session.created 和 session.updated 后，首轮真实音视频请求发现 Chelsie 不受支持。省略 voice 后，以合成语音询问蓝色 JPEG 的颜色，模型回答“这张图是蓝色的。”并返回 72,960 字节 PCM。10 项网关单测通过，修复经 deploy/publish.py 发布后，运行中的 /ws/live 收到 interrupt 和 69,120 字节 PCM。该数值是音频数据量，不代表首音延迟。尚未用手机或板卡验收。
 
 - 2026-12-30 · 北京 ECS 部署完成。临时客户端无可关闭会话，容量恢复后复用 Workbench 通道，无需强制中断他人连接。源码包在实例上通过 SHA-256 校验，阿里云镜像预下载的 15 个 wheel 通过锁文件校验，构建约 141 MB 本机镜像。用户级 Docker 29.1.3 为 rootless，使用 systemd 和 overlay2。账号限 0.9 核、800 MiB、384 个任务，容器只读，限 384 MiB 和 96 个任务。空闲时 docker stats 单次约 43 MiB，未测并发或长时间推流。
