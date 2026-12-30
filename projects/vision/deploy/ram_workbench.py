@@ -14,7 +14,8 @@ KEYS = ("VISION_RAM_KEY_ID", "VISION_RAM_KEY_SECRET", "VISION_RAM_ROLE_ARN")
 
 def main(args, *, verify_exec=False):
     env = os.environ.copy()
-    for key in ("DASHSCOPE_API_KEY", "OPENAI_API_KEY", "VISION_TOKEN"):
+    for key in ("DASHSCOPE_API_KEY", "OPENAI_API_KEY", "VISION_TOKEN",
+                "VISION_TENCENT_SECRET_ID", "VISION_TENCENT_SECRET_KEY"):
         env.pop(key, None)
     missing = [name for name in KEYS if not env.get(name, "").strip()]
     if missing:

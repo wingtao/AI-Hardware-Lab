@@ -36,7 +36,8 @@ class Release(unittest.TestCase):
     def test_remote_failure_and_session_cleanup(self):
         fake = dict(VISION_RAM_KEY_ID="fake", VISION_RAM_KEY_SECRET="fake",
                     VISION_RAM_ROLE_ARN="acs:ram::1234567890:role/vision-deploy",
-                    DASHSCOPE_API_KEY="fake", VISION_TOKEN="fake")
+                    DASHSCOPE_API_KEY="fake", VISION_TOKEN="fake",
+                    VISION_TENCENT_SECRET_ID="fake", VISION_TENCENT_SECRET_KEY="fake")
         calls = []
         homes = set()
 

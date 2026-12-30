@@ -1,0 +1,39 @@
+# 腾讯云东京 · Vision 部署与迁移
+
+目标为东京轻量应用服务器 Lighthouse。域名继续使用 vision.wingtao.com。先做私网网关自检，后切换 DNS。原北京 ECS 使用的 Workbench 和 RAM 身份不能操作腾讯云。禁止将云开发环境的浏览器预览入口或 8766 直接公开。
+
+## 一次性接入
+
+1. 在[轻量应用服务器控制台](https://console.cloud.tencent.com/lighthouse/instance/index)核对东京、实例 ID、系统和公网 IP。确认自动化助手 TAT 在该实例可用且在线。若系统镜像缺少助手，按官方控制台指引安装，不能仅凭实例运行中判断助手可用。
+2. 在[访问管理 CAM](https://console.cloud.tencent.com/cam)创建独立子用户 vision-codex，仅开启编程访问。不要使用主账号密钥。先用自定义策略授予 `tat:DescribeAutomationAgentStatus`，测试成功后再评估 `tat:RunCommand` 和 `tat:DescribeInvocationTasks`。查询任务输出可能涉及其他命令的敏感信息。
+3. 在策略生成器里确认每项操作的资源级授权能力。命令执行必须尽量限定到目标实例，查看策略预览中是否包含其他资源。若无法限定，不要直接使用全账号执行权限，改用控制台手工初始化或专用发布通道。TAT 可在主机以高权限运行，脚本使用普通用户不能代替云侧权限控制。无需授予 CAM 管理、购机、DNS 或防火墙修改权限。
+4. 将子用户的 SecretId 和 SecretKey 分别放入当前受信任云环境的个人变量 `VISION_TENCENT_SECRET_ID`、`VISION_TENCENT_SECRET_KEY`，应用到当前对话。不要发到聊天、写入脚本、上传截图或提交版本库。运维端将 `VISION_TENCENT_INSTANCE_ID` 固定为已核对的东京轻量实例 ID。停用时在 CAM 禁用对应密钥并解除环境绑定。
+
+## 按需运维
+
+安装环境与应用运行环境分离。从产品目录在受信任的 Python 3.12 虚拟环境中执行。SDK 仅部署端使用，网关镜像无需腾讯云凭据。
+
+```bash
+python -m pip install -r deploy/tencent-requirements.txt -r gateway/requirements.txt
+(cd deploy && python -B -m unittest test_tencent_tat test_publish)
+python deploy/tencent_tat.py status
+python deploy/tencent_tat.py preflight
+```
+
+[发布工具](../deploy/tencent_tat.py)只接受东京 Lighthouse 目标。默认只查助手状态。`preflight` 以 ubuntu 用户检查系统、架构、443 和 8766 的监听、反向代理和 vision 账号。若默认用户不同或助手未上线，停止并核对镜像。命令不包含模型 Key、口令或云密钥。
+
+首次初始化由管理员在确认系统及架构后完成，不由日常发布隐式提权。若为 Ubuntu 24.04 amd64，可复用[隔离引擎安装步骤](ecs.md#安装私有引擎和构建环境)，用新账号生成新口令。部署包校验通过后以 vision 身份运行 [deploy.sh](../deploy/deploy.sh) 的 install 或 local-image。百炼凭据仅通过私有方式配置，禁止把明文密钥写入 TAT 命令和输出。单独核实东京到北京百炼业务空间的访问权限、首音延迟和数据处理要求，首次使用合成素材。
+
+```bash
+python deploy/tencent_tat.py check
+python deploy/tencent_tat.py publish
+```
+
+`check` 在已安装实例上执行网关自检。`publish` 先执行本地网关测试，再以 vision 发布已审核的网关源码。运行时文件仅用作基线校验。若校验失败需重新审核基础镜像。切换后自动核对鉴权、图像和回声，服务异常时由部署脚本尝试恢复上一版。超时先核实原任务是否完成，不盲目重复发布。仅在显式调用时发布，不监控任意分支。
+
+## 切换与验收
+
+- 先核实原实例与其他业务情况。新机只将 127.0.0.1:8766 提供给反代。在轻量实例的防火墙以及系统防火墙核对 TCP 443。不为部署增加公网 SSH，不开放 8766。已有反代时只加入 Vision 的站点配置。
+- 按[公网入口步骤](ecs.md#公网入口)准备[单站点配置](../deploy/vision.caddy)，在网关本地自检完成后才切换。由域名 DNS 管理账号记录原值和 TTL，只调整 vision 的 A 记录，核实无冲突 AAAA。根域名、其他服务和 NS 保持不动。证书通过 TCP 443 的 TLS-ALPN-01 验证。
+- 核验权威解析、证书链及主机名、根路径 200、未授权请求拒绝、带口令 WSS 101 和 ready、合成媒体回声、模型回答和真机延迟。新口令仅在服务器私有终端查看。失败时暂停切换并保留现场，不能自动回退到未备案的北京公网入口。
+- 海外网关会处理手机上传的画面与声音，百炼仍计划使用北京业务空间。上线前评估实际数据路径、授权、服务条款和合规要求。

@@ -2,6 +2,7 @@
 # Foreground pair for a private environment. Do not expose this on a public host.
 set -eu
 cd "$(dirname "$0")/.."
+unset VISION_TENCENT_SECRET_ID VISION_TENCENT_SECRET_KEY
 unset VISION_RAM_KEY_SECRET VISION_RAM_KEY_ID VISION_RAM_ROLE_ARN OPENAI_API_KEY
 export VISION_PROVIDER=qwen
 export VISION_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"

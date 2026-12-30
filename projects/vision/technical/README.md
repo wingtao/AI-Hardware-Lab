@@ -26,14 +26,14 @@ ESP32-S3-CAM + OV5640 ─ Wi-Fi JPEG ────┤ 两选一
 - 收到 speech_started 时先通知手机停止播放，再发送最近的 JPEG。检查网关收到帧的时间及手机音画时间差，超过 2 秒关闭会话。Qwen 使用 input_image_buffer.append 和纯 Base64。当前每次发问取一帧，节省图像用量，代价是长问题中途移动可能漏看。
 - 未来云端 Agent 负责授权记忆、持续观察和工具调用。它与低延迟语音路径分开，当前未部署。后颈主板到耳侧摄像头的信号完整性也未验证。
 
-### 共享 ECS
+### 共享服务器
 
-北京 2 vCPU、2 GiB 实例只承担网关和音频重采样，模型推理由百炼完成。Vision 使用专用 Linux 账号和独立 Rootless Docker。容器以非 root 身份运行，只读文件系统，不挂载宿主机目录。仅在本机回环地址提供服务，后续由共享 HTTPS 反向代理按域名接入。资源限制、发布、回滚和排错见 [ECS 操作手册](ecs.md)。具体实测状态见 [进度](../progress/README.md)。
+新目标为[腾讯云东京轻量服务器](tencent.md)，2 核、2 GB 内存、40 GB 磁盘。网关和音频重采样在东京运行，模型推理计划继续由百炼北京业务空间完成。跨地域语音延迟和数据处理要求待评估。以下隔离方式已在原北京 ECS 实测，东京尚待初始化。Vision 使用专用 Linux 账号和独立 Rootless Docker。容器以非 root 身份运行，只读文件系统，不挂载宿主机目录。仅在本机回环地址提供服务，后续由共享 HTTPS 反向代理按域名接入。资源限制、发布、回滚和排错见 [ECS 操作手册](ecs.md)。具体实测状态见 [进度](../progress/README.md)。
 
 ### 选择供应商
 
 默认 `VISION_PROVIDER=qwen`、`DASHSCOPE_API_KEY`、`qwen3.5-omni-flash-realtime`。只在有需要时显式设置 `VISION_PROVIDER=openai` 并配置 `OPENAI_API_KEY` 做对照，默认对照型号为 `gpt-realtime-2.1-mini`。不会自动跨平台重试。可用 `VISION_MODEL` 指定同协议的兼容版本，切换供应商前清除旧值。
 
-ECS 按 [百炼实时多模态文档](https://help.aliyun.com/zh/model-studio/realtime) 使用北京业务空间地址。配置 DASHSCOPE_WORKSPACE_ID 时只填控制台 API Host 第一段，网关拼接 `wss://<工作空间 ID>.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime` 和 model 查询参数。若未设置此变量，保留原有北京通用地址兼容旧部署。不要填 HTTP Base URL，也不要把密钥或专属工作空间写进客户端。
+网关按 [百炼实时多模态文档](https://help.aliyun.com/zh/model-studio/realtime) 使用北京业务空间地址。配置 DASHSCOPE_WORKSPACE_ID 时只填控制台 API Host 第一段，网关拼接 `wss://<工作空间 ID>.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime` 和 model 查询参数。若未设置此变量，保留原有北京通用地址兼容旧部署。不要填 HTTP Base URL，也不要把密钥或专属工作空间写进客户端。
 
 参考 [百炼官方摄像头示例](https://github.com/aliyun/alibabacloud-bailian-speech-demo/tree/main/samples/conversation/omni/python)中的时序。现场对照时固定网络、卡片、提问顺序和耳机，分别记录首音、中断、错帧和实际账单。此前价格估算未经控制台验证，不能当作实测单价。

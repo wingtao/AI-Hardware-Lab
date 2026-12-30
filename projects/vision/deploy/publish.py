@@ -53,7 +53,7 @@ def main():
     if not re.fullmatch("i-[a-z0-9]{8,32}", args.instance):
         parser.error("Invalid instance ID")
     test_env = {k: v for k, v in os.environ.items()
-                if k not in ram_workbench.KEYS and k not in ("DASHSCOPE_API_KEY", "OPENAI_API_KEY", "VISION_TOKEN")}
+                if k in ("PATH", "LANG", "LC_ALL")}
     subprocess.run([sys.executable, "-B", "-m", "unittest", "test_gateway"],
                    cwd=GATEWAY, env=test_env, check=True)
     return ram_workbench.main(["exec", "-i", args.instance, "-r", "cn-beijing",

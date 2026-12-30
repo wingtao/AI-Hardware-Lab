@@ -58,13 +58,13 @@ unset DASHSCOPE_API_KEY DASHSCOPE_WORKSPACE_ID
 
 ### 远程部署（可选，免 adb）
 
-阿里云服务器可参考 [ECS 连接、离线安装与自动发布](ecs.md)。
+新目标见[腾讯云东京迁移手册](tencent.md)。旧版[北京 ECS 安装与发布](ecs.md)仅供维护参考。东京通过验收前不要切换域名。
 
 在 android 目录运行 `./gradlew -PvisionCloud=true assembleDebug` 会预填 `wss://vision.wingtao.com`。普通构建仍预填本机地址。两种构建都能手动编辑网关地址，均不包含配对口令。
 
 #### 云端版手机配对
 
-1. 通过北京 ECS 的网页 Workbench 以 `vision` 登录。运行 `whoami` 确认输出为 `vision`，即可直接读取自己的配对口令，无需 `sudo` 或密码。仅在私有终端运行以下命令，不要分享输出、截图或整份环境文件。
+1. 通过目标服务器的私有终端进入 `vision` 账号。运行 `whoami` 确认输出为 `vision`，即可直接读取自己的配对口令，无需 `sudo` 或密码。仅在私有终端运行以下命令，不要分享输出、截图或整份环境文件。
 
    ```bash
    sed -n 's/^VISION_TOKEN=//p' ~/.local/state/vision/gateway.env
