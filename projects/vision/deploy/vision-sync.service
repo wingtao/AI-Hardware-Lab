@@ -1,0 +1,10 @@
+[Unit]
+Description=Fetch and verify the Vision gateway release
+
+[Service]
+Type=oneshot
+Environment=DOCKER_HOST=unix://%t/docker.sock
+Environment=GIT_TERMINAL_PROMPT=0
+ExecStart=%h/vision/deploy.sh sync
+UMask=0077
+TimeoutStartSec=180

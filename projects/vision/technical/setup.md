@@ -48,6 +48,8 @@ unset DASHSCOPE_API_KEY
 
 ### 远程部署（可选，免 adb）
 
+阿里云服务器可参考 [ECS 连接、离线安装与自动发布](ecs.md)。
+
 网关也支持部署到自己的服务器。准备仅管理员可读的环境文件，放在仓库外，设置 VISION_TOKEN 为至少 24 位随机 ASCII 字符，DASHSCOPE_API_KEY 按需配置。切勿在网关口令框填写供应商密钥。
 
 ```bash

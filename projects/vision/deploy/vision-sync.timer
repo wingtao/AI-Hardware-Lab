@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for an explicitly published Vision release
+
+[Timer]
+OnStartupSec=2min
+OnUnitInactiveSec=5min
+RandomizedDelaySec=20s
+
+[Install]
+WantedBy=timers.target
