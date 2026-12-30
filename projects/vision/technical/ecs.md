@@ -9,9 +9,13 @@ grep '^PRETTY_NAME=' /etc/os-release
 docker --version
 ```
 
-## 从开发环境使用 Workbench CLI（待验证）
+## 从开发环境使用 Workbench CLI（已安装，待授权）
 
 [阿里云 Workbench CLI 指南](https://help.aliyun.com/zh/ecs/user-guide/connect-to-an-instance-through-workbench-cli/)对应控制台的「本地连接」。客户端应安装在发起操作的机器上。要从云开发环境执行命令，需在该环境核对官方安装脚本并完成授权。个人电脑上的登录不会自动共享。先验证安装源和文档域名能通过 HTTPS 访问，再根据官方指引检查登录和连接所需的服务。首次仅在目标实例运行上方只读检查。不要在聊天或仓库中保存验证码、授权链接或长期凭据。
+
+当前开发环境的客户端位于 `/workspace/vision-tools/bin/workbench`。按[凭证指南](https://help.aliyun.com/zh/ecs/user-guide/install-and-configure-workbench-cli-credentials)使用仅具备目标实例所需权限的 RAM 身份。可在云桌面终端执行 `workbench config --mode StsToken` 录入短期凭证，使用临时 HOME 时后续调用须指定同一目录。凭证过期后需重新授权。不要把凭证文件打包或保存进环境快照。
+
+首次连接可能在实例安全组添加允许 Workbench 内网来源 `100.104.0.0/16` 访问 TCP 22 的规则，先确认影响范围。验证命令为 `workbench exec -i "$INSTANCE_ID" -r cn-beijing -c 'whoami && uname -m' --output json`。CLI 默认以 root 登录，已有非特权用户时用 `-u` 指定。仅在收到目标主机的真实输出后记录连接成功。
 
 ## 离线安装和验证
 
