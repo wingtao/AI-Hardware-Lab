@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f5f6f0">
+<title>随身视觉 · 手机联调</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6f0;color:#153c36;font:16px/1.6 system-ui,sans-serif}
+main{max-width:540px;margin:auto;padding:22px 18px 30px}header,.info,.buttons{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{margin-bottom:20px}h1{font-size:23px;margin:0;letter-spacing:.04em}small{font-size:13px;color:#48655e}
+figure{position:relative;margin:0;background:#102f2c;border-radius:24px;overflow:hidden;height:min(45svh,430px);min-height:200px;color:#ebfff9}
+video{width:100%;height:100%;object-fit:contain;display:block}
+#idle{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:#cde2d8;font-size:14px}
+#idle svg{margin:0 auto 14px;width:60px;fill:none;stroke:#8ce6ba;stroke-width:2}
+.info{margin:16px 1px 20px;align-items:baseline}#status{font-weight:600}#frames{white-space:nowrap;font-variant-numeric:tabular-nums}
+button{font:inherit;font-weight:600;border:0;border-radius:15px;min-height:53px;flex:1;background:#deebe2;color:inherit;cursor:pointer}
+button:disabled{opacity:.52;cursor:default}#live{background:#135c4d;color:white}#stop{background:#ffe1d9;color:#8a362a;width:100%}
+p{font-size:14px;color:#48655e}#check{width:100%;background:transparent;border:1px solid #bccfc5;margin-top:12px}
+[hidden]{display:none!important}
+</style>
+<main>
+<header><h1>随身视觉</h1><small>手机联调 · Qwen</small></header>
+<figure>
+  <video autoplay playsinline muted></video>
+  <div id="idle"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M7 22V12q0-5 5-5h10M42 7h10q5 0 5 5v10M57 42v10q0 5-5 5H42M22 57H12q-5 0-5-5V42"/><circle cx="32" cy="32" r="14"/><circle cx="32" cy="32" r="5"/></svg>相机和麦克风已关闭</div>
+</figure>
+<div class="info"><span id="status" role="status">先检查连接，再戴上耳机测试</span><small id="frames"></small></div>
+<div class="buttons"><button id="echo">回声测试</button><button id="live">AI 对话</button></div>
+<button id="check">检查连接 · 不采集</button>
+<button id="stop" hidden>停止采集</button>
+<p>回声测试将画面和声音传至私人网关，回放前两秒录音。AI 对话还会将音视频发给阿里云百炼，按用量计费。</p>
+<p>请先征得现场人员同意。切到后台自动停止，每次最多 5 分钟。</p>
+</main>
+<script src="/phone.js"></script>
+</html>
