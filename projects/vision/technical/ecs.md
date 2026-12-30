@@ -9,6 +9,10 @@ grep '^PRETTY_NAME=' /etc/os-release
 docker --version
 ```
 
+## 从开发环境使用 Workbench CLI（待验证）
+
+[阿里云 Workbench CLI 指南](https://help.aliyun.com/zh/ecs/user-guide/connect-to-an-instance-through-workbench-cli/)对应控制台的「本地连接」。客户端应安装在发起操作的机器上。要从云开发环境执行命令，需在该环境核对官方安装脚本并完成授权。个人电脑上的登录不会自动共享。先验证安装源和文档域名能通过 HTTPS 访问，再根据官方指引检查登录和连接所需的服务。首次仅在目标实例运行上方只读检查。不要在聊天或仓库中保存验证码、授权链接或长期凭据。
+
 ## 离线安装和验证
 
 部署包面向 Linux x86_64。需要专用普通用户、可工作的 Rootless Docker、Bash、curl、flock、OpenSSL 和 Git。使用该用户运行，避免加入 root 权限的 docker 组。包内包含网关镜像，不含 Docker 引擎。可信构建机可在产品目录执行 `./deploy/package.sh "$HOME/Vision-ECS-amd64.tar.gz"`，记录输出的 SHA-256。经 Workbench 上传到部署用户主目录后核对哈希，首次解压到新建目录。
