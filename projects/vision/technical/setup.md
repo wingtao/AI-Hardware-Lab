@@ -64,7 +64,13 @@ unset DASHSCOPE_API_KEY DASHSCOPE_WORKSPACE_ID
 
 #### 云端版手机配对
 
-1. 通过目标服务器的私有终端进入 `vision` 账号。运行 `whoami` 确认输出为 `vision`，即可直接读取自己的配对口令，无需 `sudo` 或密码。仅在私有终端运行以下命令，不要分享输出、截图或整份环境文件。
+1. 通过腾讯云轻量实例的网页终端登录东京服务器。运行 `whoami`。若为有 sudo 权限的 ubuntu 账号，只在私有终端执行下方命令读取东京的新口令。不要把命令粘贴到 TAT 执行记录中，不要分享输出、截图或整份环境文件。
+
+   ```bash
+   sudo -u vision sed -n 's/^VISION_TOKEN=//p' /home/vision/.local/state/vision/gateway.env
+   ```
+
+   若已经是 vision 用户，直接使用下方命令，不需要 sudo。
 
    ```bash
    sed -n 's/^VISION_TOKEN=//p' ~/.local/state/vision/gateway.env
