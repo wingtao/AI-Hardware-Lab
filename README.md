@@ -1,5 +1,7 @@
 # AI Hardware Lab · 随身 AI 硬件实验室
 
+视觉助理的 Android 测试版、网关与 ESP32-S3-CAM 联调见 [视觉 PoC 手册](projects/vision/README.md)。
+
 当前主线是 [Memory Pin 随身记忆夹 P0](projects/memory-pin/README.md)。采购、接线和验收以该页为准，旧版 DevKit 方案仅供对照。
 这里记录从日常需求到可佩戴原型的实验。当前处于方案阶段，以下指标均为首轮建议值，尚无实测结果。
 
