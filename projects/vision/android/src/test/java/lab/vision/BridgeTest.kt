@@ -13,7 +13,8 @@ class BridgeTest {
         val token = System.getenv("VISION_TEST_TOKEN")
         assumeTrue(!token.isNullOrEmpty())
         val messages = LinkedBlockingQueue<Any>()
-        val url = gatewayUrl("ws://127.0.0.1:8766", "echo")
+        val port = System.getenv("VISION_TEST_PORT")?.toInt() ?: 8766
+        val url = gatewayUrl("ws://127.0.0.1:$port", "echo")
         val client = OkHttpClient()
         val request = Request.Builder().url(url).header("Authorization","Bearer $token").build()
         val ws = client.newWebSocket(request, object : WebSocketListener() {
@@ -30,7 +31,15 @@ class BridgeTest {
                 val pos = it * 1920
                 assertTrue(ws.send(packet('A',1000L+40*it,pcm.copyOfRange(pos,pos+1920))))
             }
-            assertArrayEquals(pcm,(messages.poll(5,TimeUnit.SECONDS) as ByteString).toByteArray())
+            val state = Feedback("echo", 0)
+            state.prompt(1000, pcmPeak(pcm, pcm.size), false)
+            state.recorded()
+            val echoed = messages.poll(5,TimeUnit.SECONDS) as ByteString
+            assertEquals(TEST_BYTES, echoed.size)
+            assertArrayEquals(pcm, echoed.toByteArray())
+            state.reply(2100)
+            assertNull(state.endReason(2600, true))
+            assertTrue(state.endReason(4200, false)!!.contains("AI 对话"))
         } finally {
             ws.cancel()
             client.dispatcher.executorService.shutdown()

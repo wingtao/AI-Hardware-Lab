@@ -19,6 +19,12 @@ ESP32-S3-CAM + OV5640 ─ Wi-Fi JPEG ────┤ 两选一
 | [网关](../gateway/app.py) | Python 3.11/3.12、FastAPI、WebSocket。每连接独立保存最近一帧，服务端持有供应商密钥。断开即释放会话 |
 | [模型适配](../gateway/providers.py) | 默认北京地域 Qwen3.5 Omni Flash Realtime。选择依据是中文交互、国内接入和官方摄像头示例，准确率、延迟与单位费用仍需对账 |
 
+### 手机配对和采集生命周期
+
+- [配对存储](../android/src/main/java/lab/vision/Pairing.kt)只在 WSS 收到 ready 后保存一组配对。Android Keystore 生成 AES 密钥，GCM 每次使用新随机 IV，并以去掉首尾空白、末尾斜杠的网关地址作为认证附加数据。私有偏好文件保存地址、IV 和密文，禁止系统备份。输入框不回填口令，地址不匹配不读取，忘记时清除记录和密钥。本机临时 ws 口令不落盘。
+- [会话](../android/src/main/java/lab/vision/MainActivity.kt)按次创建独立 Handler，切模式先停止上一会话，迟到的回调按会话丢弃。[音频](../android/src/main/java/lab/vision/Media.kt)用非阻塞读写，原生设备访问和释放互斥，单个设备清理异常不会中断后续清理。上传维持每包 40 ms，播放中断后丢弃旧队列。
+- [操作提示](../android/src/main/java/lab/vision/Feedback.kt)把网关收帧计数与主提示分开。单次测试录满 96,000 字节便停麦，根据播放进度自动结束，并设置超时。对话区分模型 ready、说话检测 interrupt、收到回答音频和继续提问。本地音量指示只统计短时 PCM 峰值，不能证明模型听懂了提问。
+
 ### 会话与媒体
 
 - App 从同一单调时钟标记音视频，约每秒两帧。上行消息含 A 或 J、8 字节大端毫秒时间戳、PCM 或 JPEG。模型会话走 /ws/live，本地网关回放走 /ws/echo。两者均要求 Bearer 认证。公网会话只使用 WSS。Android 的「检查连接」不请求媒体权限。对预设公网域名先用 HTTP/1.1 匿名访问根路径，不跟随重定向，每次限时 5 秒。若未验证到提示页，再用默认协议对照。OkHttp 的 WebSocket 不提供普通 HTTP 请求的阶段回调，因此 HTTPS 探测的 DNS、TCP 和 TLS 阶段仅代表该次探测。填入口令后独立检查 /ws/echo 的 ready。其他网关直接检查回声端点。连接异常按 HTTP 状态、DNS、证书、TLS、超时与断连分类，界面不显示原始异常或请求头。
