@@ -52,7 +52,21 @@ unset DASHSCOPE_API_KEY DASHSCOPE_WORKSPACE_ID
 
 阿里云服务器可参考 [ECS 连接、离线安装与自动发布](ecs.md)。
 
-在 android 目录运行 `./gradlew -PvisionCloud=true assembleDebug` 会预填 `wss://vision.wingtao.com`。普通构建仍预填本机地址。两种构建都能手动编辑网关地址，均不包含配对口令。公网入口可用前，可以先做仅预览和本机自检。
+在 android 目录运行 `./gradlew -PvisionCloud=true assembleDebug` 会预填 `wss://vision.wingtao.com`。普通构建仍预填本机地址。两种构建都能手动编辑网关地址，均不包含配对口令。
+
+#### 云端版手机配对
+
+1. 在服务器账户进入北京 ECS 的网页 Workbench。仅在自己的私有会话中执行以下命令，单独读取配对口令。不要分享终端截图或粘贴到聊天。切勿打印整份环境文件。
+
+   ```bash
+   sudo sed -n 's/^VISION_TOKEN=//p' /home/vision/.local/state/vision/gateway.env
+   ```
+
+2. 在 App 确认网关为 `wss://vision.wingtao.com`，粘贴口令到「网关口令」。先保持 ESP32 开关关闭，使用手机后摄。授权相机与麦克风，戴上耳机，调低音量。
+3. 点「回声」并讲话，确认收到帧计数和一次约两秒的录音回放。点「停止采集」，再点「AI 对话」，等画面和连接就绪后对准卡片提问。实际模型用量按百炼计费。测完立即停止。
+4. 普通浏览器打开根地址或 /health 得到 404 是预期行为。若 App 无法连接，请确认手机时间、网络、网关地址和口令。不要关闭证书校验。
+
+#### 其他服务器部署
 
 网关也支持部署到自己的服务器。准备仅管理员可读的环境文件，放在仓库外，设置 VISION_TOKEN 为至少 24 位随机 ASCII 字符，DASHSCOPE_API_KEY 按需配置。切勿在网关口令框填写供应商密钥。
 

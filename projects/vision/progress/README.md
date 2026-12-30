@@ -1,20 +1,23 @@
 # 随身视觉 AI 助手 · 进度
 
-**当前阶段：北京 ECS 已完成百炼真实视觉问答，域名已解析，公网证书校验受阻。** [需求](../requirements/README.md) · [联调手册](../technical/setup.md) · [十轮换卡验收表](acceptance.csv)
+**当前阶段：公网 WSS 回声和百炼语音返回均通过，待安卓真机和开发板验收。** [需求](../requirements/README.md) · [联调手册](../technical/setup.md) · [十轮换卡验收表](acceptance.csv)
 
 | 模块 | 有证据的进展 | 还缺什么 |
 | --- | --- | --- |
 | ESP32-S3-CAM + OV5640 | 已下单。通用 ESP32-S3 目标编译通过，缺少引脚时固件拒绝采集 | 卖家 GPIO 表、实物 PSRAM 及 USB 类型、烧录、断流和图像质量验证 |
 | Android | 已构建预填公网地址的调试 APK 和本地版，支持后摄、外接取图、预览、本机录放、回声和模型会话 | 真机权限、蓝牙音源与播放路由、低头视角 |
 | 网关 | 本地 Kotlin 客户端与 Python 网关回声联调通过。北京专属业务空间已接通。Qwen 对蓝色测试图正确回答并返回语音 | 真实语音打断、图像与提问同步、首音延迟和账单 |
-| ECS | 北京实例已用 vision 账号运行 Rootless Docker。已验证 [Workbench 按需发布](../technical/ecs.md)、重复发布、回声及独立引擎重启恢复 | DNS 已生效，Caddy 已监听 443。待核实公网入站、证书和外网 WSS |
+| ECS | 北京实例已用 vision 账号运行 Rootless Docker。已验证 [Workbench 按需发布](../technical/ecs.md)、重复发布、独立引擎重启恢复、公网证书、鉴权和媒体收发 | 待验证手机网络下的稳定性和证书自动续签 |
 | 产品体验 | 有验收标准和空表 | 换卡 10 轮，连续运行 30 分钟。锁屏、主动观察、长期记忆和外壳推迟 |
 
 ## 下一步
 
-在服务器账户核实对应安全组和 TCP 443 公网入站，等待 Caddy 重新签发后从外网核验 [公网入口](../technical/ecs.md#公网入口) 的证书与鉴权。手机先用后摄做自检、回声和真实换卡问答。主板到货后按同一套题复测。不要把模拟响应计作真实识别结果。
+按 [手机配对步骤](../technical/setup.md#云端版手机配对) 在安卓手机上用后摄做自检、回声和真实换卡问答。主板到货后按同一套题复测。不要把模拟响应计作真实识别结果。
 
 ## 记录
+
+- 2026-12-30 · 用户添加 TCP 443 入站规则后，确认 Caddy 目前仅服务 Vision，重启该代理触发 TLS-ALPN-01 复验通过。Let’s Encrypt 已为 vision.wingtao.com 签发证书，首次证书有效至 2027-03-30 14:00:12 UTC。OpenSSL 使用 SNI 和主机名验证得到 TLS 1.3、Verify return code 0。Caddy 为 enabled、active，网关仍只映射到 127.0.0.1:8766。
+- 2026-12-30 · 从 ECS 外的云开发环境连接公网域名。/health 与无凭据的 /ws/echo 返回 404，错误口令访问两个会话路径均为 403。正确配对后 /ws/echo 和 /ws/live 均为 101 并收到 ready。发送蓝色 JPEG 及合成提问，回声确认 frame:1，96,000 字节 PCM 逐字节相同。模型会话收到 interrupt 和 76,800 字节 PCM。本轮核验传输与语音返回，未判断回答内容或实测手机延时。
 
 - 2026-12-30 · 两台阿里云权威 DNS 和公共递归 DNS 的 A 记录均与北京 ECS 公网 IPv4 一致，无冲突的 AAAA。核对三个 Caddy 配置文件与仓库一致后启用自启，443 已监听，8766 仍仅回环。ACME TLS-ALPN-01 连接超时，开发环境外部请求收到代理 503。UFW inactive、iptables INPUT ACCEPT。RAM 角色查询安全组详情返回 Forbidden.RAM，未改安全组，实际拦截点待核实。
 - 2026-12-30 · `ORG_GRADLE_PROJECT_visionCloud=true GRADLE=gradle ./check.sh` 通过 10 项 Python 和 4 项 Kotlin 测试，包含本机 WebSocket 回声。已构建 Vision-0.1-cloud-debug.apk，通过 apksigner v2 验证。aapt2 分别核对云端版和常规版的地址资源为 wss://vision.wingtao.com 和 ws://127.0.0.1:8766。未做手机真机验收。
