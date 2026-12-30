@@ -9,7 +9,7 @@ grep '^PRETTY_NAME=' /etc/os-release
 docker --version
 ```
 
-## 从开发环境使用 Workbench CLI（已安装，待授权）
+## 从开发环境使用 Workbench CLI（已验证远程执行）
 
 下载并在个人浏览器打开[单实例 RAM 配置页](ram.html)。仅输入主账号数字 UID 和北京实例 ID，在本地生成三段策略。账号管理员先从网页初始化 Workbench 服务角色，确认安全组影响。部署用的 RAM 用户只允许扮演指定角色，角色的实例操作只请求目标实例 ARN。该策略没有授予管理 RAM、修改安全组或购买资源的操作。实例内的命令仍可能以 root 执行，不能把这组授权当作只读权限。
 

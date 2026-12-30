@@ -7,14 +7,16 @@
 | ESP32-S3-CAM + OV5640 | 已下单。通用 ESP32-S3 目标编译通过，缺少引脚时固件拒绝采集 | 卖家 GPIO 表、实物 PSRAM 及 USB 类型、烧录、断流和图像质量验证 |
 | Android | 调试 APK 已构建，支持后摄、外接取图、预览、本机录放、回声和模型会话 | 真机权限、蓝牙音源与播放路由、低头视角 |
 | 网关 | 本地 Kotlin 客户端与 Python 网关回声联调通过。Qwen 为默认，模拟上游已测 | 百炼北京地域授权、真实语音打断、图像与提问同步、首音延迟和账单 |
-| ECS | 已购，已在本地完成[离线安装和发布演练](../technical/ecs.md) | Workbench CLI 已安装，[RAM 策略模板](../technical/ram.html)已准备，个人变量已生效，确认专用用户与角色同账号。STS 拒绝扮演角色，未登录 ECS。未发布远端分支、启用定时器或配置 WSS |
+| ECS | 北京实例运行中，云助手在线。RAM 角色授权已通过，Workbench 两次远程执行成功。[离线安装和发布演练](../technical/ecs.md)已在开发环境完成 | ECS 尚无可用 Docker 和 vision 用户。未部署网关、启用自动发布或配置 WSS |
 | 产品体验 | 有验收标准和空表 | 换卡 10 轮，连续运行 30 分钟。锁屏、主动观察、长期记忆和外壳推迟 |
 
 ## 下一步
 
-先用手机相机做本机自检和网关回声。将 DASHSCOPE_API_KEY 安全配置到服务端，再做真实换卡问答。主板到货后按同一套题复测。不要把模拟响应计作真实识别结果。
+云端下一步是准备专用非特权用户和运行环境，部署网关并验证回声。手机可先用后摄做本机自检。将 DASHSCOPE_API_KEY 安全配置到服务端，再做真实换卡问答。主板到货后按同一套题复测。不要把模拟响应计作真实识别结果。
 
 ## 记录
+
+- 2026-12-30 · 管理员补充 VisionAssumeDeploy 授权后，STS AssumeRole 成功。DescribeInstances 确认北京实例 Running、2 vCPU、2048 MiB，DescribeCloudAssistantStatus 返回在线。两次独立运行 `python3 deploy/ram_workbench.py exec`，核对目标实例，退出码均为 0。远端 whoami 返回 root，uname -m 返回 x86_64。Ubuntu 24.04.5 LTS、Python 3.12.3，根分区可用约 36 GiB，Git 与 curl 可用。未找到 Docker、Podman 或 vision 用户，TCP 8766 暂无监听。只执行了只读命令，未核验 Workbench 是否自动添加内网安全组规则。
 
 - 2026-12-30 · 已获首次登录和 Workbench 内网规则授权。配置检查通过，STS GetCallerIdentity 确认 RAM 用户及角色所属账号匹配。官方 SDK 与 Workbench exec 均在 sts:AssumeRole 阶段返回 NoPermission。诊断为 AccountLevelIdentityBasedPolicy / ImplicitDeny。用户无权查看策略列表。请管理员检查用户的账号级授权和角色 ARN 后复测。没有登录或修改实例。
 
