@@ -7,12 +7,14 @@ import os
 import struct
 import time
 from contextlib import suppress
+from urllib.parse import urlencode
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from websockets.asyncio.client import connect
 
+from providers import PROVIDERS
+
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-REALTIME = "wss://api.openai.com/v1/realtime?model=gpt-realtime"
 
 
 @app.get("/health")
@@ -32,17 +34,13 @@ def unpack(packet):
     raise ValueError("bad media")
 
 
-def encoded(data):
-    return base64.b64encode(data).decode("ascii")
-
-
 class Session:
     def __init__(self, client):
         self.client = client
         self.frame = None
         self.audio_ms = 0
 
-    async def upload(self, ai):
+    async def upload(self, ai, provider=None):
         echo = bytearray()
         echoed = False
         count = 0
@@ -56,7 +54,9 @@ class Session:
                 continue
             self.audio_ms = stamp
             if ai is not None:
-                await ai.send(json.dumps({"type": "input_audio_buffer.append", "audio": encoded(data)}))
+                event = provider.audio(data)
+                if event:
+                    await ai.send(event)
             elif not echoed and self.frame:
                 # A single two-second echo avoids a continuous speaker feedback loop.
                 echo.extend(data)
@@ -64,7 +64,7 @@ class Session:
                     await self.client.send_bytes(bytes(echo[:96000]))
                     echoed = True
 
-    async def download(self, ai):
+    async def download(self, ai, provider):
         async for raw in ai:
             event = json.loads(raw)
             kind = event["type"]
@@ -78,32 +78,20 @@ class Session:
                     await self.client.send_text("stale")
                     return
                 # Attach one recent image per question to limit cost and context growth.
-                url = "data:image/jpeg;base64," + encoded(frame[2])
-                await ai.send(json.dumps({
-                    "type": "conversation.item.create",
-                    "item": {"type": "message", "role": "user",
-                             "content": [{"type": "input_image", "image_url": url}]}
-                }))
-            elif kind == "response.output_audio.delta":
+                await ai.send(provider.image(frame[2]))
+            elif kind == provider.audio_delta:
                 await self.client.send_bytes(base64.b64decode(event["delta"], validate=True))
             elif kind == "error" or (kind == "response.done" and event["response"]["status"] == "failed"):
                 await self.client.send_text("model_error")
                 return
 
-    async def live(self, key):
-        async with connect(REALTIME, additional_headers={"Authorization": "Bearer " + key},
+    async def live(self, key, provider):
+        model = os.getenv("VISION_MODEL") or provider.default_model
+        url = provider.endpoint + "?" + urlencode({"model": model})
+        async with connect(url, additional_headers={"Authorization": "Bearer " + key},
                            open_timeout=10, close_timeout=2) as ai:
-            await ai.send(json.dumps({
-                "type": "session.update",
-                "session": {
-                    "type": "realtime", "output_modalities": ["audio"],
-                    "instructions": "用简明中文语音回答。每次提问优先依据最新图片。看不清就说明，不猜测。用户说停时停止讲解。",
-                    "audio": {"input": {"turn_detection": {
-                        "type": "server_vad", "create_response": True, "interrupt_response": True
-                    }}}
-                }
-            }))
-            tasks = [asyncio.create_task(fn(ai)) for fn in (self.upload, self.download)]
+            await ai.send(provider.setup())
+            tasks = [asyncio.create_task(fn(ai, provider)) for fn in (self.upload, self.download)]
             try:
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for task in done:
@@ -129,8 +117,10 @@ async def gateway(client: WebSocket, mode: str):
             if mode == "echo":
                 await client.send_text("ready")
                 await session.upload(None)
-            elif key := os.getenv("OPENAI_API_KEY"):
-                await session.live(key)
+            elif not (provider := PROVIDERS.get(os.getenv("VISION_PROVIDER", "qwen"))):
+                await client.send_text("model_error")
+            elif key := os.getenv(provider.key_name):
+                await session.live(key, provider())
             else:
                 await client.send_text("no_key")
     except WebSocketDisconnect:

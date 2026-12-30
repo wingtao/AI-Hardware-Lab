@@ -1,0 +1,33 @@
+# 随身视觉 AI 助手 · 技术架构与选型
+
+[安装与联调手册](setup.md) · [硬件选型](hardware.md) · [需求](../requirements/README.md) · [进度](../progress/README.md)
+
+## 当前数据流
+
+```text
+手机后摄 ───────────────────────────────┐
+ESP32-S3-CAM + OV5640 ─ Wi-Fi JPEG ────┤ 两选一
+                                       ▼
+耳机 ⇄ Android 前台应用 ⇄ WebSocket 网关 ⇄ WSS 百炼 Qwen
+       取图、录放、停止     配对、重采样、抽帧     语音与视觉问答
+```
+
+| 部分 | 选型与理由 |
+| --- | --- |
+| [板端](../firmware/vision_cam/) | Arduino ESP32 3.2.0，VGA JPEG，GET /capture。先兼容卖家示例，减少硬件变量。图传接口没有鉴权，仅限隔离局域网 |
+| [手机](../android/) | Kotlin 原生界面、Camera、AudioRecord、AudioTrack、OkHttp。手机统一取图、收音、播放和处理停止。只输入网关口令 |
+| [网关](../gateway/app.py) | Python 3.11/3.12、FastAPI、WebSocket。每连接独立保存最近一帧，服务端持有供应商密钥。断开即释放会话 |
+| [模型适配](../gateway/providers.py) | 默认北京地域 Qwen3.5 Omni Flash Realtime。选择依据是中文交互、国内接入和官方摄像头示例，准确率、延迟与单位费用仍需对账 |
+
+### 会话与媒体
+
+- App 从同一单调时钟标记音视频，约每秒两帧。上行消息含 A 或 J、8 字节大端毫秒时间戳、PCM 或 JPEG。模型会话走 /ws/live，本地网关回放走 /ws/echo。两者均要求 Bearer 认证。公网只使用 WSS。
+- 手机收发 24 kHz 单声道有符号 16 位小端 PCM。网关通过 soxr 连续重采样到 16 kHz 供百炼输入，接收 24 kHz 音频直接转发。Qwen 会话使用 server_vad 和 Chelsie 音色。
+- 收到 speech_started 时先通知手机停止播放，再发送最近的 JPEG。检查网关收到帧的时间及手机音画时间差，超过 2 秒关闭会话。Qwen 使用 input_image_buffer.append 和纯 Base64。当前每次发问取一帧，节省图像用量，代价是长问题中途移动可能漏看。
+- 未来云端 Agent 负责授权记忆、持续观察和工具调用。它与低延迟语音路径分开，当前未部署。后颈主板到耳侧摄像头的信号完整性也未验证。
+
+### 选择供应商
+
+默认 `VISION_PROVIDER=qwen`、`DASHSCOPE_API_KEY`、`qwen3.5-omni-flash-realtime`。只在有需要时显式设置 `VISION_PROVIDER=openai` 并配置 `OPENAI_API_KEY` 做对照，默认对照型号为 `gpt-realtime-2.1-mini`。不会自动跨平台重试。可用 `VISION_MODEL` 指定同协议的兼容版本，切换供应商前清除旧值。
+
+先验证 [百炼官方摄像头示例](https://github.com/aliyun/alibabacloud-bailian-speech-demo/tree/main/samples/conversation/omni/python)中的时序。现场对照时固定网络、卡片、提问顺序和耳机，分别记录首音、中断、错帧和实际账单。此前价格估算未经控制台验证，不能当作实测单价。

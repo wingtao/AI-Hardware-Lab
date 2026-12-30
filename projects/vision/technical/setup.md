@@ -1,0 +1,80 @@
+# 随身视觉实验 · 到货联调手册
+
+以下命令均从[产品目录](../)开始。先在手机上验证相机和耳机，再把画面来源切换到 ESP32-S3-CAM。全程使用模拟物品，取得现场人员同意。测试版保持前台亮屏，离开页面自动停止。网关不保存录音或画面，真实模型的数据处理遵循供应商的政策。开发板通电后会独立采集，停止 App 无法断开板端摄像头。
+
+## 1　现在可以做的手机自检
+
+安装 Vision-debug.apk（Android 8.0 及以上，调试签名）。只从可信来源安装。连接耳机，首次把音量调低，确认周围安静。
+
+1. 保持「使用 ESP32 外接摄像头」关闭。点「仅预览」，允许相机权限，确认后置相机画面随手移动且帧数增长。点停止。
+2. 点「本机自检」，允许录音。开始录音后说「一二三」，约两秒后听回放。两步都无需网关和模型账号。
+3. 先确认声音确实来自耳机，手机放远再对着耳机说话，判断收音是否切到耳机。Android 12 及以上会尝试选择可用蓝牙通话设备，其他情况使用系统路由。App 没有强制保证选用耳机麦克风。失败时先断开蓝牙复测。
+
+## 2　让手机接上网关
+
+首次建议在自己的电脑上运行网关，可用 Android 11+ 的无线调试，无需手机连接开发板。需要 Python 3.11 或 3.12 和 Android SDK Platform Tools。以下从本目录开始，在 Bash 运行。
+
+```bash
+cd gateway
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python run.py
+```
+
+Windows 可使用 `.venv\Scripts\python.exe` 代替激活后的 python。启动时会生成随机配对口令，在网关进程存续期间有效。只在本机终端查看并输入自己的手机。关闭进程重新启动后要重填。
+
+在可信 Wi-Fi 下，在开发者选项打开无线调试，使用「使用配对码配对设备」显示的地址配对。连接端口取自无线调试主页，通常和配对端口不同。另开终端运行以下命令，替换示例 IP 和端口。已通过 USB 调试授权的手机可直接执行第三行。
+
+```bash
+adb pair 192.168.1.10:37001
+adb connect 192.168.1.10:37002
+adb reverse tcp:8766 tcp:8766
+```
+
+手机保留默认网关 ws://127.0.0.1:8766，填配对口令，点击「回声」。首次收到图像后网关会回放两秒录音一次，并持续确认收图。停止测试后用 `adb reverse --remove tcp:8766`，关闭无线调试。此模式不调用 AI。遇到连接失败先检查电脑上 `curl http://127.0.0.1:8766/health`、`adb devices` 和 `adb reverse --list`。
+
+### 真实视觉对话
+
+在电脑上关闭旧网关，再在同一虚拟环境中启动。仅在自己电脑上输入阿里云百炼北京地域的 API Key，确保已开通 qwen3.5-omni-flash-realtime 且有可用额度。网关需能通过 WSS 访问 dashscope.aliyuncs.com。如果使用旧网关的虚拟环境，先重新执行 python -m pip install -r requirements.txt。
+
+```bash
+read -rs -p "DashScope API key: " DASHSCOPE_API_KEY
+VISION_PROVIDER=qwen VISION_MODEL=qwen3.5-omni-flash-realtime DASHSCOPE_API_KEY="$DASHSCOPE_API_KEY" python run.py
+unset DASHSCOPE_API_KEY
+```
+
+在 App 输入新的网关口令，点击「AI 对话」。对准卡片等取图后再开口。会持续上传音频和低频图片到自己的网关，网关在检测到说话时向模型附一张最近的图。每次测试后及时停止，真实对话产生费用。先用手机后摄通过下方换卡测试，再更换画面来源。
+
+### 远程部署（可选，免 adb）
+
+网关也支持部署到自己的服务器。准备仅管理员可读的环境文件，放在仓库外，设置 VISION_TOKEN 为至少 24 位随机 ASCII 字符，DASHSCOPE_API_KEY 按需配置。切勿在网关口令框填写供应商密钥。
+
+```bash
+cd gateway
+docker build -t vision-gateway:poc .
+docker run --rm -p 127.0.0.1:8766:8766 --env-file "$HOME/vision.env" vision-gateway:poc
+```
+
+在服务器现有 HTTPS 反代配置可信证书与 WebSocket 升级，例如 Caddy 配置 `vision.example.com { reverse_proxy 127.0.0.1:8766 }`（替换成自己的域名）。仅开放受保护的入口，限制访问来源和速率，勿直接公开 8766。App 填 wss://vision.example.com，无需附加路径。已测试本机 Docker，不包含公网域名、证书或服务器。该版本仅用于个人受控测试。
+
+## 3　开发板到货
+
+1. 对照实物正反面丝印与卖家资料，核实供电、数据口、PSRAM 类型和 OV5640 的完整 GPIO 表。请勿照搬 XIAO 引脚。用可传数据的 USB 线连接电脑，断电时安装摄像头并检查排线方向。暂不接锂电池。
+2. 卖家若提供能在端口 80 使用 GET /capture 返回 JPEG 的例程，先烧录它，设置 VGA 640×480，直接到第 4 步。
+3. 使用本项目固件时，在 Arduino IDE 安装 Espressif esp32 3.2.0。打开 firmware/vision_cam/vision_cam.ino，将同目录 config.example.h 复制为 config.h。按板卡资料替换所有 -99，D0 至 D7 对应 Y2 至 Y9。仅未接的 PWDN 和 RESET 可填 -1。填写私有 2.4 GHz Wi-Fi 名称和口令。选择厂商要求的板型和串口。仅在确认 N16R8 且为 OPI PSRAM 时参考 ESP32S3 Dev Module、16MB Flash、OPI PSRAM。原生 USB 口使用串口日志时注意 USB CDC On Boot。缺少配置时固件会停止初始化。禁止分享 config.h 和含 Wi-Fi 口令的烧录镜像。
+4. 打开 115200 串口监视器，复位并查看地址。在同一可信网络的手机浏览器访问示例 http://192.168.1.25/capture （换成实际地址），刷新两次确认画面更新。连不上先检查 AP 客户端隔离和 IP。手机热点可能限制手机访问客户端，首轮建议用同一路由器。图传使用未加密、无鉴权的 HTTP，仅在隔离的私有网络短时试验，禁止端口映射。
+5. App 开启外接摄像头，只填 IP 数字。依次测「仅预览」「本机自检」「回声」「AI 对话」。先盖住手机后摄，确认画面仍来自板子。最后拔掉板子电源，检查 App 提示并停止采集。
+
+## 4　验收
+
+用两张颜色和数字不同的卡片，问「这张写着几」，说完立即切换，再问「现在呢」。随机重复 10 轮，记录两问都正确的轮数，目标至少 9 轮。测说完到首次听见回答的中位延迟，目标 2 秒内。回答中说「停」验证打断，遮挡镜头测试是否承认看不清。最后做 30 分钟前台运行测试并记录温升、耗电和断流。实测结果留空，见[验收记录](../progress/acceptance.csv)。
+
+本版不支持锁屏、自动重连、Agent、主动提醒和长期记忆。取图约每 500 ms 一次，外接取图还要加上网络时间。长问题中途转头可能沿用开口时的画面。打断依赖服务端 VAD 和本机清空播放队列，尚未实现对已播放位置的模型历史截断。
+
+## 5　重新构建与测试
+
+- Android 工程位于 android，使用 JDK 17 或 21，Android SDK 35、Build Tools 35.0.0。Android Studio 打开该目录，或执行 `cd android && ./gradlew assembleDebug lintDebug`。APK 在 build/outputs/apk/debug/。首次构建需联网。不同环境调试签名不同，无法覆盖时先卸载旧测试版。
+- 在项目 vision 目录，激活上述 Python 环境后运行 `./check.sh`。需本机 8766 空闲。脚本跑 Python 用例，启动临时网关，运行 Kotlin 协议和回声桥接测试并打包。单独运行 Gradle 单测时，未设置测试口令会跳过跨进程用例。测试使用合成字节及模拟模型，不检验真实摄像头、声学或 AI 效果。
+- Arduino CLI 参考编译命令为 `arduino-cli compile -b esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M firmware/vision_cam`。只能说明该目标可编译。
+- /ws/echo 和 /ws/live 使用 Bearer 认证。上行二进制包括一字节 A 或 J、8 字节大端单调毫秒时间戳、24 kHz 16 位单声道小端 PCM 或 JPEG。下行二进制为同格式 PCM，文本为状态。网关等待 session.updated 后才通知 App 上传媒体。图片大小上限 512 KiB，宽高不超过 1280。每次会话最多 35 分钟。
