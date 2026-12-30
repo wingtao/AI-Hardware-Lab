@@ -1,20 +1,23 @@
 # 随身视觉 AI 助手 · 进度
 
-**当前阶段：北京 ECS 已完成百炼真实视觉问答，待公网 WSS、手机和上板验收。** [需求](../requirements/README.md) · [联调手册](../technical/setup.md) · [十轮换卡验收表](acceptance.csv)
+**当前阶段：北京 ECS 已完成百炼真实视觉问答，域名已解析，公网证书校验受阻。** [需求](../requirements/README.md) · [联调手册](../technical/setup.md) · [十轮换卡验收表](acceptance.csv)
 
 | 模块 | 有证据的进展 | 还缺什么 |
 | --- | --- | --- |
 | ESP32-S3-CAM + OV5640 | 已下单。通用 ESP32-S3 目标编译通过，缺少引脚时固件拒绝采集 | 卖家 GPIO 表、实物 PSRAM 及 USB 类型、烧录、断流和图像质量验证 |
-| Android | 调试 APK 已构建，支持后摄、外接取图、预览、本机录放、回声和模型会话 | 真机权限、蓝牙音源与播放路由、低头视角 |
+| Android | 已构建预填公网地址的调试 APK 和本地版，支持后摄、外接取图、预览、本机录放、回声和模型会话 | 真机权限、蓝牙音源与播放路由、低头视角 |
 | 网关 | 本地 Kotlin 客户端与 Python 网关回声联调通过。北京专属业务空间已接通。Qwen 对蓝色测试图正确回答并返回语音 | 真实语音打断、图像与提问同步、首音延迟和账单 |
-| ECS | 北京实例已用 vision 账号运行 Rootless Docker。已验证 [Workbench 按需发布](../technical/ecs.md)、重复发布、回声及独立引擎重启恢复 | 已部署 Caddy 配置并在本机验证 TLS 转发。待 DNS、443 可达性、正式证书和外网 WSS |
+| ECS | 北京实例已用 vision 账号运行 Rootless Docker。已验证 [Workbench 按需发布](../technical/ecs.md)、重复发布、回声及独立引擎重启恢复 | DNS 已生效，Caddy 已监听 443。待核实公网入站、证书和外网 WSS |
 | 产品体验 | 有验收标准和空表 | 换卡 10 轮，连续运行 30 分钟。锁屏、主动观察、长期记忆和外壳推迟 |
 
 ## 下一步
 
-确认 vision.wingtao.com 的 A 记录和 TCP 443 可达性，启用 [公网入口](../technical/ecs.md#公网入口)，从外网核验证书与鉴权。手机先用后摄做自检、回声和真实换卡问答。主板到货后按同一套题复测。不要把模拟响应计作真实识别结果。
+在服务器账户核实对应安全组和 TCP 443 公网入站，等待 Caddy 重新签发后从外网核验 [公网入口](../technical/ecs.md#公网入口) 的证书与鉴权。手机先用后摄做自检、回声和真实换卡问答。主板到货后按同一套题复测。不要把模拟响应计作真实识别结果。
 
 ## 记录
+
+- 2026-12-30 · 两台阿里云权威 DNS 和公共递归 DNS 的 A 记录均与北京 ECS 公网 IPv4 一致，无冲突的 AAAA。核对三个 Caddy 配置文件与仓库一致后启用自启，443 已监听，8766 仍仅回环。ACME TLS-ALPN-01 连接超时，开发环境外部请求收到代理 503。UFW inactive、iptables INPUT ACCEPT。RAM 角色查询安全组详情返回 Forbidden.RAM，未改安全组，实际拦截点待核实。
+- 2026-12-30 · `ORG_GRADLE_PROJECT_visionCloud=true GRADLE=gradle ./check.sh` 通过 10 项 Python 和 4 项 Kotlin 测试，包含本机 WebSocket 回声。已构建 Vision-0.1-cloud-debug.apk，通过 apksigner v2 验证。aapt2 分别核对云端版和常规版的地址资源为 wss://vision.wingtao.com 和 ws://127.0.0.1:8766。未做手机真机验收。
 
 - 2026-12-30 · 用户确认已完成阿里云备案或接入。阿里云权威 DNS 查询 vision.wingtao.com 返回 NXDOMAIN。部署角色未获 alidns:DescribeDomainRecords 和 ecs:DescribeSecurityGroupAttribute 权限，未修改 DNS 或安全组。已安装 Caddy，校验配置通过。使用临时证书在 127.0.0.1:18443 验证 TLS 1.3。健康页和无凭据请求 404，错误口令 403，带正确口令的 echo 和 live 均 101 并收到 ready。临时入口已关闭，正式服务尚未启用。
 - 2026-12-30 · 已按北京业务空间 Host 配置 Realtime，Workbench 临时加密传递百炼密钥，清除传输文件，服务端配置 0600。模型返回 session.created 和 session.updated 后，首轮真实音视频请求发现 Chelsie 不受支持。省略 voice 后，以合成语音询问蓝色 JPEG 的颜色，模型回答“这张图是蓝色的。”并返回 72,960 字节 PCM。10 项网关单测通过，修复经 deploy/publish.py 发布后，运行中的 /ws/live 收到 interrupt 和 69,120 字节 PCM。该数值是音频数据量，不代表首音延迟。尚未用手机或板卡验收。

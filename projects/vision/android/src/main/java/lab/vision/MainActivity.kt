@@ -66,7 +66,7 @@ class MainActivity : Activity() {
         }, -1, dp(210))
         status = label("未采集 · 可先仅预览", 17f)
         stats = label("")
-        endpoint = field("网关地址 wss://…").apply { setText("ws://127.0.0.1:8766") }
+        endpoint = field("网关地址 wss://…").apply { setText(R.string.gateway_default) }
         token = field("网关口令，非模型密钥").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             isSaveEnabled = false

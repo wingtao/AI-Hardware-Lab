@@ -85,6 +85,10 @@ mkdir -m 700 vision && tar -xzf Vision-ECS-amd64.tar.gz -C vision
 4. 从实例外验证证书链、主机名和 WebSocket。/health 和未带凭据的请求应返回 404，错误口令的升级请求返回 403。可信客户端带正确口令应收到 101 和 ready。只有 /ws/live 使用模型，真实问答会计费。测试用的临时自签证书不能用于手机公网访问。
 5. 配对只需要 gateway.env 的 VISION_TOKEN。通过有权限的私有终端单独查看该字段，不打印整份环境文件。更换口令后用 reload 重建网关。密钥与口令不得入库。
 
+### 证书连接超时
+
+先核对权威和公共 DNS，再对比 ECS 当前公网地址。`systemctl is-active caddy` 和 `ss -ltn` 只能说明服务和监听状态。若 ACME 的 TLS-ALPN-01 报 Timeout during connect，先核实系统防火墙、实例绑定的安全组入方向 TCP 443 及上游网络 ACL。仅在所需安全组添加规则，检查共用范围，不要为排障开放内网网关端口。Caddy 自动退避重试，避免频繁重启触发签发限制。签发后还需从公网检查证书和升级响应。
+
 ## 用 Workbench 按需发布
 
 在已配置个人变量和网关 Python 依赖的可信开发环境，从产品目录执行以下命令。无需在服务器保存 Git 凭据。

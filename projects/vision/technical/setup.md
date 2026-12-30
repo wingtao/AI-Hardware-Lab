@@ -4,7 +4,7 @@
 
 ## 1　现在可以做的手机自检
 
-安装 Vision-debug.apk（Android 8.0 及以上，调试签名）。只从可信来源安装。连接耳机，首次把音量调低，确认周围安静。
+安装 Vision-debug.apk 或 Vision-0.1-cloud-debug.apk（Android 8.0 及以上，调试签名）。只从可信来源安装。连接耳机，首次把音量调低，确认周围安静。
 
 1. 保持「使用 ESP32 外接摄像头」关闭。点「仅预览」，允许相机权限，确认后置相机画面随手移动且帧数增长。点停止。
 2. 点「本机自检」，允许录音。开始录音后说「一二三」，约两秒后听回放。两步都无需网关和模型账号。
@@ -32,7 +32,7 @@ adb connect 192.168.1.10:37002
 adb reverse tcp:8766 tcp:8766
 ```
 
-手机保留默认网关 ws://127.0.0.1:8766，填配对口令，点击「回声」。首次收到图像后网关会回放两秒录音一次，并持续确认收图。停止测试后用 `adb reverse --remove tcp:8766`，关闭无线调试。此模式不调用 AI。遇到连接失败先检查电脑上 `curl http://127.0.0.1:8766/health`、`adb devices` 和 `adb reverse --list`。
+本地联调把手机网关设为 ws://127.0.0.1:8766，填配对口令，点击「回声」。首次收到图像后网关会回放两秒录音一次，并持续确认收图。停止测试后用 `adb reverse --remove tcp:8766`，关闭无线调试。此模式不调用 AI。遇到连接失败先检查电脑上 `curl http://127.0.0.1:8766/health`、`adb devices` 和 `adb reverse --list`。
 
 ### 真实视觉对话
 
@@ -51,6 +51,8 @@ unset DASHSCOPE_API_KEY DASHSCOPE_WORKSPACE_ID
 ### 远程部署（可选，免 adb）
 
 阿里云服务器可参考 [ECS 连接、离线安装与自动发布](ecs.md)。
+
+在 android 目录运行 `./gradlew -PvisionCloud=true assembleDebug` 会预填 `wss://vision.wingtao.com`。普通构建仍预填本机地址。两种构建都能手动编辑网关地址，均不包含配对口令。公网入口可用前，可以先做仅预览和本机自检。
 
 网关也支持部署到自己的服务器。准备仅管理员可读的环境文件，放在仓库外，设置 VISION_TOKEN 为至少 24 位随机 ASCII 字符，DASHSCOPE_API_KEY 按需配置。切勿在网关口令框填写供应商密钥。
 
