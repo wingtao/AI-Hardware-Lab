@@ -15,6 +15,7 @@ import android.widget.*
 import okhttp3.*
 import okio.ByteString
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -134,6 +135,8 @@ class MainActivity : Activity() {
         private var board: Board? = null
         private var camera: Camera? = null
         private var ws: WebSocket? = null
+        private var probe: Call? = null
+        private var report = ""
         private var voice: Voice? = null
         private var ready = false
         private var last = SystemClock.elapsedRealtime()
@@ -149,6 +152,7 @@ class MainActivity : Activity() {
             active = null
             loop.removeCallbacksAndMessages(null)
             board?.cancel()
+            probe?.cancel()
             ws?.cancel()
             camera?.release()
             texture.alpha = 0f
@@ -160,7 +164,7 @@ class MainActivity : Activity() {
             }
             controls.forEach { it.isEnabled = true }
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            status.text = reason
+            status.text = report + reason
             stats.text = ""
         }
 
@@ -178,9 +182,45 @@ class MainActivity : Activity() {
             return true
         }
 
+        private fun checkHttps(request: Request, h1: Boolean) {
+            val label = if (h1) "HTTP/1.1" else "默认协议"
+            status.text = report + "正在检查 $label…"
+            val stage = ProbeStage()
+            val call = probeCall(http, request, stage, h1)
+            probe = call
+            call.enqueue(object : Callback {
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        finish(response.use { landingResult(it) })
+                    } catch (e: IOException) {
+                        onFailure(call, e)
+                    }
+                }
+                override fun onFailure(call: Call, e: IOException) = finish(ProbeResult(stage.failure(e)))
+
+                private fun finish(result: ProbeResult) {
+                    loop.post {
+                        if (closed) return@post
+                        probe = null
+                        report += "$label · ${result.message}\n"
+                        if (h1 && !result.verified) {
+                            checkHttps(request, false)
+                        } else if (token.text.isBlank()) {
+                            stop("未检查 WSS · 填入口令可继续检查")
+                        } else {
+                            status.text = report + "正在检查 WSS…"
+                            report += "WSS · "
+                            connectGateway()
+                        }
+                    }
+                }
+            })
+        }
+
         fun start() {
             if (mode == "check") {
-                connectGateway()
+                val request = landingRequest(endpoint.text.toString())
+                if (request != null) checkHttps(request, true) else connectGateway()
                 return
             }
             val external = source.isChecked

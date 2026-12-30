@@ -45,7 +45,7 @@ internal fun gatewayFailure(error: Throwable, code: Int?): String {
             "无法连接网关，请检查网络和端口"
         causes.any { it is SSLException } -> "TLS 握手或传输失败，请检查 VPN、代理和网络"
         causes.any { it is SocketException || it is EOFException } ->
-            "连接被重置或提前关闭，请检查 VPN、代理并换网络重试"
+            "连接被重置或提前关闭"
         else -> "WebSocket 连接失败（${error.javaClass.simpleName}）"
     }
 }
