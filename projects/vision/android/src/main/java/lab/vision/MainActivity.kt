@@ -72,6 +72,12 @@ class MainActivity : Activity() {
             isSaveEnabled = false
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         }
+        val check = Button(this).apply {
+            text = "检查连接 · 不开相机和麦克风"
+            setOnClickListener { begin("check") }
+        }
+        controls.add(check)
+        root.addView(check)
         val local = Button(this).apply {
             text = "本机自检 · 录音 2 秒后回放"
             setOnClickListener { begin("local") }
@@ -95,7 +101,7 @@ class MainActivity : Activity() {
 
     private fun begin(mode: String) {
         if (active != null) return
-        val missing = listOfNotNull(if (!source.isChecked) CAMERA else null,
+        val missing = if (mode == "check") emptyList() else listOfNotNull(if (!source.isChecked) CAMERA else null,
             if (mode.isNotEmpty()) RECORD_AUDIO else null)
             .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) {
@@ -107,7 +113,7 @@ class MainActivity : Activity() {
         active = run
         controls.forEach { it.isEnabled = false }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        status.text = "等待第一帧…"
+        status.text = if (mode == "check") "正在检查网关和口令…" else "等待第一帧…"
         try { run.start() } catch (_: Exception) { run.stop("启动失败，请检查地址、权限和相机") }
     }
 
@@ -160,7 +166,23 @@ class MainActivity : Activity() {
 
         private fun fail(message: String) { loop.post { stop(message) } }
 
+        private fun connectGateway(): Boolean {
+            val request = try {
+                gatewayRequest(endpoint.text.toString(), token.text.toString(), mode)
+            } catch (_: IllegalArgumentException) {
+                stop("检查地址和口令，口令至少 24 字符且不含空格")
+                return false
+            }
+            ws = http.newWebSocket(request, this)
+            loop.postDelayed({ if (!ready) stop("网关或模型连接超时") }, 16000)
+            return true
+        }
+
         fun start() {
+            if (mode == "check") {
+                connectGateway()
+                return
+            }
             val external = source.isChecked
             texture.alpha = if (external) 0f else 1f
             if (external) {
@@ -180,14 +202,7 @@ class MainActivity : Activity() {
                 cam.startPreview()
                 phone()
             }
-            if (mode == "echo" || mode == "live") {
-                val secret = token.text.toString().trim()
-                if (secret.length < 24) return stop("请填写网关口令，至少 24 字符")
-                val url = gatewayUrl(endpoint.text.toString().trim(), mode)
-                val req = Request.Builder().url(url).header("Authorization", "Bearer $secret").build()
-                ws = http.newWebSocket(req, this)
-                loop.postDelayed({ if (!ready) stop("网关或模型连接超时") }, 16000)
-            }
+            if ((mode == "echo" || mode == "live") && !connectGateway()) return
             watchdog()
         }
 
@@ -277,7 +292,10 @@ class MainActivity : Activity() {
         override fun onMessage(webSocket: WebSocket, text: String) {
             loop.post {
                 if (!closed) when (text) {
-                    "ready" -> ready = true
+                    "ready" -> {
+                        ready = true
+                        if (mode == "check") stop("连接成功 · 网关和口令有效，可以测试回声")
+                    }
                     "interrupt" -> voice?.interrupt()
                     "no_key" -> stop("网关未配置模型密钥")
                     "model_error" -> stop("模型拒绝请求，请检查账户和模型权限")
@@ -287,7 +305,7 @@ class MainActivity : Activity() {
             }
         }
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            fail(if (response?.code == 403) "网关口令错误" else "连接失败，检查网关地址和网络")
+            fail(gatewayFailure(t, response?.code))
         }
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
             fail("会话已关闭 ($code)")

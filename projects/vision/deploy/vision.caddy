@@ -14,6 +14,15 @@ vision.wingtao.com {
 	handle @vision {
 		reverse_proxy 127.0.0.1:8766
 	}
+	@landing {
+		method GET
+		path /
+	}
+	handle @landing {
+		header Content-Type "text/plain; charset=utf-8"
+		header Cache-Control "no-store"
+		respond "Vision HTTPS 已连接。请返回 App 检查网关连接。请勿在网页输入口令。" 200
+	}
 	handle {
 		respond 404
 	}
