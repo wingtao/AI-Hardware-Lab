@@ -1,6 +1,6 @@
 # 随身视觉 AI 助手 · 进度
 
-**当前阶段：迁移目标已改为腾讯云东京轻量应用服务器。东京实例的 TAT Linux 助手在线，已验证只读授权。尚待授权命令执行和结果查询。域名仍指向北京。** [需求](../requirements/README.md) · [联调手册](../technical/setup.md) · [十轮换卡验收表](acceptance.csv)
+**当前阶段：迁移目标已改为腾讯云东京轻量应用服务器。东京实例的 TAT Linux 助手在线，已验证只读授权。预检命令已下发，读取执行结果还缺东京 TAT 命令资源的查询授权。域名仍指向北京。** [需求](../requirements/README.md) · [联调手册](../technical/setup.md) · [十轮换卡验收表](acceptance.csv)
 
 | 模块 | 有证据的进展 | 还缺什么 |
 | --- | --- | --- |
@@ -15,6 +15,8 @@
 按[东京迁移手册](../technical/tencent.md)先确认身份、单实例授权与 TAT 在线状态，再检查 Ubuntu 版本、架构及端口。首次初始化并验证网关后才切换 vision 解析，复测 HTTPS、原生 APK 回声、Qwen 实时问答。暂不调整原服务器及其他域名。主板到货后按同一套题复测。
 
 ## 记录
+
+- 2026-12-31 · 关联东京部署策略后，再次预检已经获得 RunCommand 执行活动 ID，随后 DescribeInvocationTasks 被拒绝。按实例过滤的只读查询也要求东京 TAT 的 command/* 资源。已生成第二版策略，保持 RunCommand 仅指向原实例。等授权后查询已有预检结果，不重复下发。尚未安装服务或切换域名。
 
 - 2026-12-31 · `python deploy/tencent_tat.py status` 实际确认东京目标实例助手在线。只读预检的 RunCommand 和按实例过滤的 DescribeInvocationTasks 均返回 UnauthorizedOperation，主机未执行命令。已根据返回的资源路径生成并核验独立 CAM 策略，命令执行限制到指定实例，任务查询覆盖本账号东京轻量服务器。等待关联后复测，尚未修改 DNS 或主机。预检会核对运行身份，并在 ss 查询失败时停止以免误报端口空闲。`python -B -m unittest test_tencent_tat test_publish` 通过 11 项离线检查。
 

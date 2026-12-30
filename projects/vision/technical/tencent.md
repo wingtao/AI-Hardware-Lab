@@ -27,9 +27,9 @@
 | --- | --- | --- |
 | `name/tat:DescribeAutomationAgentStatus` | `qcs::lighthouse:ap-tokyo:uin/<主账号 UIN>:instance/*` | 查询东京轻量实例的助手状态 |
 | `name/tat:RunCommand` | `qcs::lighthouse:ap-tokyo:uin/<主账号 UIN>:instance/<目标实例 ID>` | 在一台实例上执行命令，可能拥有 root 权限 |
-| `name/tat:DescribeInvocationTasks` | `qcs::lighthouse:ap-tokyo:uin/<主账号 UIN>:instance/*` | 即使请求按单实例过滤，接口仍鉴权整个东京轻量实例范围。可读取任务及输出 |
+| `name/tat:DescribeInvocationTasks` | `qcs::lighthouse:ap-tokyo:uin/<主账号 UIN>:instance/*` 和 `qcs::tat:ap-tokyo:uin/<主账号 UIN>:command/*` | 即使按单台实例过滤，接口仍鉴权东京轻量实例和命令集合。可读取任务及输出 |
 
-不要将敏感信息写入命令或返回值。若不能接受任务查询范围，改由管理员在实例终端操作。助手在线仅代表控制通道就绪，必须以实际任务结果验证远程执行权限。
+RunCommand 可以成功而 DescribeInvocationTasks 被拒绝。遇到这种情况，先恢复任务查询权限并检查已下发的任务，避免重复发布。不要将敏感信息写入命令或返回值。若不能接受任务查询范围，改由管理员在实例终端操作。助手在线仅代表控制通道就绪，必须以实际任务结果验证远程执行权限。
 
 ## 按需运维
 
