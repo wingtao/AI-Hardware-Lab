@@ -10,6 +10,7 @@ import time
 
 from tencentcloud.common.credential import Credential
 from tencentcloud.common.exception.tencent_cloud_sdk_exception import TencentCloudSDKException
+from tencentcloud.common.profile.client_profile import ClientProfile
 from tencentcloud.tat.v20201028 import models, tat_client
 
 import publish
@@ -117,7 +118,12 @@ def main():
     missing = [name for name, value in zip(names, values) if not value]
     if missing:
         cli.error("Missing environment variables: " + ", ".join(missing))
-    client = tat_client.TatClient(Credential(*values[:2]), REGION)
+    # The SDK passes certifi explicitly, overriding the trust bundle configured
+    # by the managed environment. Keep verification on even without overrides.
+    profile = ClientProfile()
+    profile.httpProfile.certification = (os.getenv("REQUESTS_CA_BUNDLE") or
+                                         os.getenv("SSL_CERT_FILE") or None)
+    client = tat_client.TatClient(Credential(*values[:2]), REGION, profile)
     try:
         run(client, values[2], args.action)
     except TencentCloudSDKException as exc:

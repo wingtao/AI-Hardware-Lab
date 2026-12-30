@@ -15,6 +15,10 @@
 
 在当前对话应用个人变量后，分别核对环境报告的变量绑定状态和新进程的实际可用性。若报告暂时为 unknown，等待环境重新连接。脚本遇到缺项只列出缺失的变量名，尚未调用腾讯云 API。此阶段无需轮换密钥或扩大 CAM 权限。重新连接后以新进程运行 status，确认助手在线后再做主机预检。
 
+若新进程可以读取变量但 SDK 抛出 ClientNetworkError，先核实证书链。脚本让 SDK 优先使用 REQUESTS_CA_BUNDLE，其次 SSL_CERT_FILE，未设置时沿用 SDK 默认受信 CA。切勿关闭证书校验。
+
+若 status 返回 UnauthorizedOperation，先只授予查询身份所需的权限。本次查询单台轻量实例时，腾讯云返回的鉴权资源为 `qcs::lighthouse:ap-tokyo:uin/<主账号 UIN>:instance/*`。该范围覆盖这个账号的东京轻量实例，动作只允许 `name/tat:DescribeAutomationAgentStatus`。不要将相同资源范围直接套用到 RunCommand。由 CAM 管理员将策略关联到专用子用户后重新运行 status，确认在线前不下发任务。
+
 ## 按需运维
 
 安装环境与应用运行环境分离。从产品目录在受信任的 Python 3.12 虚拟环境中执行。SDK 仅部署端使用，网关镜像无需腾讯云凭据。

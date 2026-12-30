@@ -32,8 +32,21 @@ class Tokyo(unittest.TestCase):
         for value in (tat.KEYS[0], tat.TARGET, self.instance, "not-for-output"):
             self.assertNotIn(value, err.getvalue())
 
+    def test_sdk_uses_configured_ca_or_secure_default(self):
+        for env, expected in [
+            ({"REQUESTS_CA_BUNDLE": "/trusted.pem", "SSL_CERT_FILE": "/other.pem"}, "/trusted.pem"),
+            ({"SSL_CERT_FILE": "/other.pem"}, "/other.pem"),
+            ({}, None),
+        ]:
+            env.update({tat.KEYS[0]: "fake", tat.KEYS[1]: "fake", tat.TARGET: self.instance})
+            with patch.dict(tat.os.environ, env, clear=True), patch.object(tat.sys, "argv", ["tat"]), \
+                    patch.object(tat.tat_client, "TatClient") as sdk, patch.object(tat, "run"):
+                tat.main()
+                self.assertEqual(sdk.call_args.args[2].httpProfile.certification, expected)
+
     def test_status_without_remote_execution(self):
-        tat.run(self.client, self.instance, "status")
+        with redirect_stdout(io.StringIO()):
+            tat.run(self.client, self.instance, "status")
         self.client.RunCommand.assert_not_called()
         self.assertEqual(tat.REGION, "ap-tokyo")
 
@@ -69,7 +82,7 @@ class Tokyo(unittest.TestCase):
             tat.run(self.client, self.instance, "check")
 
     def test_publish_as_vision_after_tests_only(self):
-        with patch.object(tat.subprocess, "run") as local:
+        with patch.object(tat.subprocess, "run") as local, redirect_stdout(io.StringIO()):
             tat.run(self.client, self.instance, "publish")
             local.assert_called_once()
             self.assertLessEqual(set(local.call_args.kwargs["env"]), {"LANG", "LC_ALL", "PATH"})
