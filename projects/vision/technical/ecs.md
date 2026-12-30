@@ -13,7 +13,9 @@ docker --version
 
 下载并在个人浏览器打开[单实例 RAM 配置页](ram.html)。仅输入主账号数字 UID 和北京实例 ID，在本地生成三段策略。账号管理员先从网页初始化 Workbench 服务角色，确认安全组影响。部署用的 RAM 用户只允许扮演指定角色，角色的实例操作只请求目标实例 ARN。该策略没有授予管理 RAM、修改安全组或购买资源的操作。实例内的命令仍可能以 root 执行，不能把这组授权当作只读权限。
 
-专用、可信、不会共享快照的客户端可按配置页使用 `workbench config --mode RamRoleArn`。CLI 会在当前用户配置文件中保留源 AccessKey 并用它换取短期凭证。不要在可共享的安装快照里放长期凭证。若只需初次验证，可选择下方的 StsToken 模式。自动发布定时器与 CLI 登录相互独立。
+无需终端的接入方式见[配置页第五步](ram.html)。在私有可信任务中绑定个人环境变量 `VISION_RAM_KEY_ID`、`VISION_RAM_KEY_SECRET` 和 `VISION_RAM_ROLE_ARN`。Workbench 在本地签名，代理替换的 HTTP 密钥占位符不适用。任务内的进程能读取环境变量，不要向共享用户或不可信代码开放凭证。
+
+由助手在产品目录运行 `python3 deploy/ram_workbench.py`，无参数仅检查临时配置能否加载。通过后可用 `python3 deploy/ram_workbench.py exec -i "$INSTANCE_ID" -r cn-beijing -u "$ECS_USER" -c 'whoami && uname -m' --output json` 做首次验证，先确认安全组影响与远端用户名。脚本为本次命令创建独立的临时 HOME 和权限 0600 的配置，正常退出后清理。不要在调用期间保存环境快照。用完可解除变量绑定，永久撤销时还应在 RAM 停用对应密钥。自动发布定时器与 CLI 登录相互独立。
 
 [阿里云 Workbench CLI 指南](https://help.aliyun.com/zh/ecs/user-guide/connect-to-an-instance-through-workbench-cli/)对应控制台的「本地连接」。客户端应安装在发起操作的机器上。要从云开发环境执行命令，需在该环境核对官方安装脚本并完成授权。个人电脑上的登录不会自动共享。先验证安装源和文档域名能通过 HTTPS 访问，再根据官方指引检查登录和连接所需的服务。首次仅在目标实例运行上方只读检查。不要在聊天或仓库中保存验证码、授权链接或长期凭据。
 
