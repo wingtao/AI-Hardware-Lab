@@ -56,10 +56,10 @@ unset DASHSCOPE_API_KEY DASHSCOPE_WORKSPACE_ID
 
 #### 云端版手机配对
 
-1. 在服务器账户进入北京 ECS 的网页 Workbench。仅在自己的私有会话中执行以下命令，单独读取配对口令。不要分享终端截图或粘贴到聊天。切勿打印整份环境文件。
+1. 通过北京 ECS 的网页 Workbench 以 `vision` 登录。运行 `whoami` 确认输出为 `vision`，即可直接读取自己的配对口令，无需 `sudo` 或密码。仅在私有终端运行以下命令，不要分享输出、截图或整份环境文件。
 
    ```bash
-   sudo sed -n 's/^VISION_TOKEN=//p' /home/vision/.local/state/vision/gateway.env
+   sed -n 's/^VISION_TOKEN=//p' ~/.local/state/vision/gateway.env
    ```
 
 2. 在 App 确认网关为 `wss://vision.wingtao.com`，粘贴口令到「网关口令」。先保持 ESP32 开关关闭，使用手机后摄。授权相机与麦克风，戴上耳机，调低音量。

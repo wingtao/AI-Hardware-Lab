@@ -16,6 +16,8 @@
 
 ## 记录
 
+- 2026-12-30 · Workbench 的 whoami 确认为 vision。已修正配对手册，去掉多余的 sudo。用临时目录和模拟配置验证命令只输出配对口令，未读取真实凭据。待手机回声与对话验收。
+
 - 2026-12-30 · 用户添加 TCP 443 入站规则后，确认 Caddy 目前仅服务 Vision，重启该代理触发 TLS-ALPN-01 复验通过。Let’s Encrypt 已为 vision.wingtao.com 签发证书，首次证书有效至 2027-03-30 14:00:12 UTC。OpenSSL 使用 SNI 和主机名验证得到 TLS 1.3、Verify return code 0。Caddy 为 enabled、active，网关仍只映射到 127.0.0.1:8766。
 - 2026-12-30 · 从 ECS 外的云开发环境连接公网域名。/health 与无凭据的 /ws/echo 返回 404，错误口令访问两个会话路径均为 403。正确配对后 /ws/echo 和 /ws/live 均为 101 并收到 ready。发送蓝色 JPEG 及合成提问，回声确认 frame:1，96,000 字节 PCM 逐字节相同。模型会话收到 interrupt 和 76,800 字节 PCM。本轮核验传输与语音返回，未判断回答内容或实测手机延时。
 
