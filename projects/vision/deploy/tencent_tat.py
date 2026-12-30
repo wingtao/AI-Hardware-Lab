@@ -112,9 +112,11 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("action", choices=("status", "preflight", "check", "publish"), nargs="?", default="status")
     args = cli.parse_args()
-    values = [os.getenv(k, "").strip() for k in (*KEYS, TARGET)]
-    if not all(values):
-        cli.error("Set the two Vision Tencent personal variables and " + TARGET)
+    names = (*KEYS, TARGET)
+    values = [os.getenv(k, "").strip() for k in names]
+    missing = [name for name, value in zip(names, values) if not value]
+    if missing:
+        cli.error("Missing environment variables: " + ", ".join(missing))
     client = tat_client.TatClient(Credential(*values[:2]), REGION)
     try:
         run(client, values[2], args.action)

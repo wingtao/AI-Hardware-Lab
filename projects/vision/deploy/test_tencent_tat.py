@@ -3,7 +3,7 @@ import base64
 import io
 import subprocess
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from types import SimpleNamespace as Obj
 from unittest.mock import Mock, patch
 
@@ -21,6 +21,16 @@ class Tokyo(unittest.TestCase):
                         TaskResult=Obj(ExitCode=0, Output=base64.b64encode(
                             b"port=443 free\nSECRET_INFORMATION\n").decode()))
         self.client.DescribeInvocationTasks.return_value = Obj(InvocationTaskSet=[self.task])
+
+    def test_missing_variable_reports_names_only(self):
+        err = io.StringIO()
+        with patch.dict(tat.os.environ, {tat.KEYS[0]: "not-for-output", tat.TARGET: self.instance},
+                        clear=True), patch.object(tat.sys, "argv", ["tat"]), redirect_stderr(err):
+            with self.assertRaises(SystemExit):
+                tat.main()
+        self.assertIn(tat.KEYS[1], err.getvalue())
+        for value in (tat.KEYS[0], tat.TARGET, self.instance, "not-for-output"):
+            self.assertNotIn(value, err.getvalue())
 
     def test_status_without_remote_execution(self):
         tat.run(self.client, self.instance, "status")

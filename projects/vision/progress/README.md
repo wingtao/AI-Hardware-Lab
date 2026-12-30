@@ -1,6 +1,6 @@
 # 随身视觉 AI 助手 · 进度
 
-**当前阶段：迁移目标已改为腾讯云东京轻量应用服务器。待配置腾讯云 CAM 身份，验证 TAT 助手并初始化主机。域名仍指向北京。** [需求](../requirements/README.md) · [联调手册](../technical/setup.md) · [十轮换卡验收表](acceptance.csv)
+**当前阶段：迁移目标已改为腾讯云东京轻量应用服务器。已看到腾讯云个人变量绑定，待确认运行时可读性并验证 TAT 助手。域名仍指向北京。** [需求](../requirements/README.md) · [联调手册](../technical/setup.md) · [十轮换卡验收表](acceptance.csv)
 
 | 模块 | 有证据的进展 | 还缺什么 |
 | --- | --- | --- |
@@ -15,6 +15,8 @@
 按[东京迁移手册](../technical/tencent.md)先确认身份、单实例授权与 TAT 在线状态，再检查 Ubuntu 版本、架构及端口。首次初始化并验证网关后才切换 vision 解析，复测 HTTPS、原生 APK 回声、Qwen 实时问答。暂不调整原服务器及其他域名。主板到货后按同一套题复测。
 
 ## 记录
+
+- 2026-12-31 · 当前对话云环境配置从第 8 版变更至第 9 版。两个腾讯云个人变量名已绑定，新进程运行 `python deploy/tencent_tat.py status` 仍提示两项变量缺失，请求尚未发往腾讯云。调整 CLI 只列出实际缺项，不输出变量值。`python -B -m unittest test_tencent_tat test_publish` 通过 9 项离线测试，未改动服务器、CAM 或 DNS。下一步在运行环境刷新后验证实际授权。
 
 - 2026-12-31 · 用户提供东京轻量实例资料，确认是空机。开发环境尝试 SSH 连接被拒绝，无法据此判断具体防火墙层。当前 DNS 仍解析到北京。腾讯云 TAT API 域名可达，尚无腾讯云个人凭据，未对真实实例执行命令或改动 DNS。已实现东京助手状态查询、预检、既有网关检查和按需发布。使用独立 Python 环境运行 `python -m unittest test_tencent_tat test_publish` 通过 8 项离线测试，网关 10 项通过。部署权限及东京到百炼的连通性待实测。
 
