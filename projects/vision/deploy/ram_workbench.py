@@ -12,8 +12,10 @@ CLI = "/workspace/vision-tools/bin/workbench"
 KEYS = ("VISION_RAM_KEY_ID", "VISION_RAM_KEY_SECRET", "VISION_RAM_ROLE_ARN")
 
 
-def main(args):
+def main(args, *, verify_exec=False):
     env = os.environ.copy()
+    for key in ("DASHSCOPE_API_KEY", "OPENAI_API_KEY", "VISION_TOKEN"):
+        env.pop(key, None)
     missing = [name for name in KEYS if not env.get(name, "").strip()]
     if missing:
         sys.exit("Missing personal variables: " + ", ".join(missing))
@@ -41,9 +43,27 @@ def main(args):
         if args[0] not in {"exec", "upload", "download"}:
             sys.exit("Expected exec, upload or download.")
         try:
-            return subprocess.run([CLI, *args], env=env).returncode
+            if not verify_exec:
+                return subprocess.run([CLI, *args], env=env).returncode
+            result = subprocess.run([CLI, *args, "--output", "json"], env=env, capture_output=True)
+            try:
+                remote = json.loads(result.stdout)
+            except ValueError:
+                remote = {}
+            if result.returncode or remote.get("exit_code") != 0:
+                print("Release failed. Check Workbench access and the gateway health.", file=sys.stderr)
+                return 1
+            print("Remote release and gateway smoke test passed.")
+            return 0
         finally:
-            subprocess.run([CLI, "daemon", "stop"], env=env, capture_output=True, timeout=15)
+            # This CLI daemon is private to our temporary HOME, never the user's normal one.
+            for action in (["session", "close", "--all"], ["daemon", "stop"]):
+                try:
+                    result = subprocess.run([CLI, *action], env=env, capture_output=True, timeout=20)
+                    if result.returncode:
+                        print(f"Workbench {action[0]} cleanup not confirmed", file=sys.stderr)
+                except subprocess.TimeoutExpired:
+                    print(f"Workbench {action[0]} cleanup timed out", file=sys.stderr)
 
 
 if __name__ == "__main__":

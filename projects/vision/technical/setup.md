@@ -58,7 +58,7 @@ docker build -t vision-gateway:poc .
 docker run --rm -p 127.0.0.1:8766:8766 --env-file "$HOME/vision.env" vision-gateway:poc
 ```
 
-在服务器现有 HTTPS 反代配置可信证书与 WebSocket 升级，例如 Caddy 配置 `vision.example.com { reverse_proxy 127.0.0.1:8766 }`（替换成自己的域名）。仅开放受保护的入口，限制访问来源和速率，勿直接公开 8766。App 填 wss://vision.example.com，无需附加路径。已测试本机 Docker，不包含公网域名、证书或服务器。该版本仅用于个人受控测试。
+在服务器现有 HTTPS 反代配置可信证书与 WebSocket 升级，例如 Caddy 配置 `vision.example.com { reverse_proxy 127.0.0.1:8766 }`（替换成自己的域名）。仅开放受保护的入口，限制访问来源和速率，勿直接公开 8766。App 填 wss://vision.example.com，无需附加路径。北京 ECS 的网关已通过服务器本机回声测试，未配置公网域名和证书。该版本仅用于个人受控测试。
 
 ## 3　开发板到货
 

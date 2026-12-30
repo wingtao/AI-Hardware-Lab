@@ -1,20 +1,25 @@
 # 随身视觉 AI 助手 · 进度
 
-**当前阶段：桌面 PoC，待百炼实连和上板。** [需求](../requirements/README.md) · [联调手册](../technical/setup.md) · [十轮换卡验收表](acceptance.csv)
+**当前阶段：ECS 本机回声已通过，待 WSS、百炼实连和上板。** [需求](../requirements/README.md) · [联调手册](../technical/setup.md) · [十轮换卡验收表](acceptance.csv)
 
 | 模块 | 有证据的进展 | 还缺什么 |
 | --- | --- | --- |
 | ESP32-S3-CAM + OV5640 | 已下单。通用 ESP32-S3 目标编译通过，缺少引脚时固件拒绝采集 | 卖家 GPIO 表、实物 PSRAM 及 USB 类型、烧录、断流和图像质量验证 |
 | Android | 调试 APK 已构建，支持后摄、外接取图、预览、本机录放、回声和模型会话 | 真机权限、蓝牙音源与播放路由、低头视角 |
 | 网关 | 本地 Kotlin 客户端与 Python 网关回声联调通过。Qwen 为默认，模拟上游已测 | 百炼北京地域授权、真实语音打断、图像与提问同步、首音延迟和账单 |
-| ECS | 北京实例运行中，云助手在线。RAM 角色授权已通过，Workbench 两次远程执行成功。[离线安装和发布演练](../technical/ecs.md)已在开发环境完成 | ECS 尚无可用 Docker 和 vision 用户。未部署网关、启用自动发布或配置 WSS |
+| ECS | 北京实例已用 vision 账号运行 Rootless Docker。已验证 [Workbench 按需发布](../technical/ecs.md)、重复发布、回声及独立引擎重启恢复 | 待专用子域名、证书、WSS 和北京百炼密钥。未启用 Git 定时拉取 |
 | 产品体验 | 有验收标准和空表 | 换卡 10 轮，连续运行 30 分钟。锁屏、主动观察、长期记忆和外壳推迟 |
 
 ## 下一步
 
-云端下一步是准备专用非特权用户和运行环境，部署网关并验证回声。手机可先用后摄做本机自检。将 DASHSCOPE_API_KEY 安全配置到服务端，再做真实换卡问答。主板到货后按同一套题复测。不要把模拟响应计作真实识别结果。
+用户稍后提供专用子域名，核对备案、DNS 和入口后配置共享反向代理、证书和 WSS。手机可先用后摄做本机自检。将 DASHSCOPE_API_KEY 安全配置到服务端，再做真实换卡问答。主板到货后按同一套题复测。不要把模拟响应计作真实识别结果。
 
 ## 记录
+
+- 2026-12-30 · 北京 ECS 部署完成。临时客户端无可关闭会话，容量恢复后复用 Workbench 通道，无需强制中断他人连接。源码包在实例上通过 SHA-256 校验，阿里云镜像预下载的 15 个 wheel 通过锁文件校验，构建约 141 MB 本机镜像。用户级 Docker 29.1.3 为 rootless，使用 systemd 和 overlay2。账号限 0.9 核、800 MiB、384 个任务，容器只读，限 384 MiB 和 96 个任务。空闲时 docker stats 单次约 43 MiB，未测并发或长时间推流。
+- 2026-12-30 · 运行 `python deploy/publish.py "$INSTANCE_ID"`，vision 账号真实发布成功，远端版本指纹吻合。重复执行同样内容容器 ID 未变。重启 vision-docker.service 后同一容器恢复，`~/vision/deploy.sh check` 再次通过健康、拒绝未授权访问、合成图像帧和 96,000 字节 PCM 回声。用户服务 enabled，Linger=yes，未重启 ECS。仅监听 127.0.0.1:8766，80、443 空闲。容器与 dashscope.aliyuncs.com TLS 1.3 握手成功，/ws/live 在缺密钥时返回 no_key。未请求真实模型，未完成外网手机联调。后续配置域名和密钥后复测。
+
+- 2026-12-30 · 用户确认 ECS 将承载多个服务。已建 vision 普通账号，启用 linger，安装 RootlessKit 等依赖并私有解包 Ubuntu 引擎。Workbench 上传通道无法连接，后续 exec 暂遇 Forbidden.ResourceSessionLimit。准备独立引擎单元、用户资源上限、签名包和哈希锁定的构建路径。开发环境运行 `python -m unittest test_gateway` 8 项和 `python -m unittest test_publish` 3 项通过。开发环境 Rootless Docker 实测回声、重复发布、依赖变化拦截、故障回退与保留当前镜像的 reload。后续远端复测结果见上。
 
 - 2026-12-30 · 管理员补充 VisionAssumeDeploy 授权后，STS AssumeRole 成功。DescribeInstances 确认北京实例 Running、2 vCPU、2048 MiB，DescribeCloudAssistantStatus 返回在线。两次独立运行 `python3 deploy/ram_workbench.py exec`，核对目标实例，退出码均为 0。远端 whoami 返回 root，uname -m 返回 x86_64。Ubuntu 24.04.5 LTS、Python 3.12.3，根分区可用约 36 GiB，Git 与 curl 可用。未找到 Docker、Podman 或 vision 用户，TCP 8766 暂无监听。只执行了只读命令，未核验 Workbench 是否自动添加内网安全组规则。
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run as the dedicated deployment user, from a trusted offline bundle.
+# Run as the dedicated deployment user, from a trusted installation.
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
@@ -27,12 +27,13 @@ old=
 new=
 switching=no
 commit=
+action=${1-}
 finish() {
     result=$?
     trap - EXIT
     set +e
     if [[ $switching == yes ]]; then
-        if [[ -n $commit ]]; then printf '%s\n' "$commit" > "$state/failed"; fi
+        if [[ -n $commit && $action != reload ]]; then printf '%s\n' "$commit" > "$state/failed"; fi
         [[ -z $new ]] || docker rm -f "$new" >/dev/null
         if [[ -n $old ]]; then
             echo "Restoring previous gateway" >&2
@@ -47,18 +48,34 @@ trap finish EXIT
 trap 'exit 1' TERM INT
 config="$state/gateway.env"
 case ${1-} in
-    install)
-        docker load -i image.tar
+    install|local-image)
+        if [[ $1 == install ]]; then docker load -i image.tar; fi
         docker image inspect "$base" >/dev/null
         if [[ ! -e $config ]]; then
             (set -C; openssl rand -hex 24 | sed 's/^/VISION_TOKEN=/' > "$config")
         fi
         image=$base
         ;;
-    sync)
-        repo="$HOME/vision-releases.git"
-        git --git-dir="$repo" fetch --no-tags --depth=1 origin refs/heads/deploy/vision
-        commit=$(git --git-dir="$repo" rev-parse --verify 'FETCH_HEAD^{commit}')
+    reload)
+        # Apply private configuration to the active version without reverting code.
+        image=$(docker inspect --type container -f '{{.Image}}' "$name")
+        commit=$(docker inspect --type container -f '{{index .Config.Labels "vision.commit"}}' "$name")
+        ;;
+    sync|publish)
+        if [[ $1 == publish ]]; then
+            # Only accept the two Python sources and runtime fingerprints.
+            for file in requirements.txt Dockerfile app.py providers.py; do
+                install -m 600 -- "${2:?Expected a staging path}/$file" "$scratch/$file"
+            done
+            commit=$(cd "$scratch" && sha256sum app.py providers.py requirements.txt Dockerfile | sha256sum | cut -d' ' -f1)
+        else
+            repo="$HOME/vision-releases.git"
+            git --git-dir="$repo" fetch --no-tags --depth=1 origin refs/heads/deploy/vision
+            commit=$(git --git-dir="$repo" rev-parse --verify 'FETCH_HEAD^{commit}')
+            for file in requirements.txt Dockerfile app.py providers.py; do
+                git --git-dir="$repo" cat-file blob "$commit:projects/vision/gateway/$file" > "$scratch/$file"
+            done
+        fi
         if [[ -f "$state/failed" && $(cat "$state/failed") == "$commit" ]]; then
             echo "Skipping previously failed release $commit" >&2
             exit 1
@@ -67,9 +84,6 @@ case ${1-} in
             check "$name"
             exit
         fi
-        for file in requirements.txt Dockerfile app.py providers.py; do
-            git --git-dir="$repo" cat-file blob "$commit:projects/vision/gateway/$file" > "$scratch/$file"
-        done
         (cd "$scratch" && sha256sum -c "$OLDPWD/runtime.sha256") || {
             echo "Runtime changed. Install a reviewed offline bundle first." >&2; exit 1;
         }
@@ -79,14 +93,14 @@ case ${1-} in
         printf 'FROM %s\nCOPY --chmod=644 app.py providers.py /srv/\n' "$tag" > "$scratch/Dockerfile"
         image=$(docker build --network none --pull=false -q "$scratch")
         ;;
-    *) echo "Usage: deploy.sh install|sync|check" >&2; exit 2 ;;
+    *) echo "Usage: deploy.sh install|local-image|sync|publish|reload|check" >&2; exit 2 ;;
 esac
 [[ -f $config && ! -L $config && -O $config && $(stat -c %a "$config") == 600 ]]
 grep -Eq '^VISION_TOKEN=[[:graph:]]{24,}$' "$config"
 if docker container inspect "$name" >/dev/null 2>&1; then
     [[ $(docker inspect -f '{{index .Config.Labels "vision.managed"}}' "$name") == yes ]] ||
         { echo "Unmanaged container, refusing to replace" >&2; exit 1; }
-    if [[ $1 == sync && $(docker inspect -f '{{.Image}}' "$name") == "$image" ]]; then
+    if [[ ( $1 == sync || $1 == publish ) && $(docker inspect -f '{{.Image}}' "$name") == "$image" ]]; then
         check "$name"
         exit
     fi
@@ -97,7 +111,7 @@ if docker container inspect "$name" >/dev/null 2>&1; then
 fi
 switching=yes
 new=$(docker create --name "$name" --label vision.managed=yes --label "vision.commit=$commit" --restart unless-stopped \
-    --read-only --cap-drop ALL --security-opt no-new-privileges --memory 512m --pids-limit 128 \
+    --read-only --cap-drop ALL --security-opt no-new-privileges --memory 384m --pids-limit 96 --env OPENBLAS_NUM_THREADS=1 \
     --log-opt max-size=5m --log-opt max-file=2 --env-file "$config" \
     -p 127.0.0.1:8766:8766 "$image")
 docker start "$new" >/dev/null

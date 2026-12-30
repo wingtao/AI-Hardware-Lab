@@ -1,0 +1,15 @@
+[Unit]
+Description=Vision private rootless Docker
+After=network.target
+
+[Service]
+Environment=PATH=%h/engine/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/bin/rootlesskit --state-dir=%t/vision-docker --net=slirp4netns --mtu=65520 --disable-host-loopback --port-driver=builtin --copy-up=/etc --copy-up=/run --propagation=rslave --slirp4netns-sandbox=auto --slirp4netns-seccomp=auto %h/engine/usr/bin/dockerd --rootless --host=unix://%t/docker.sock --storage-driver=overlay2 --log-driver=local --log-opt max-size=5m --log-opt max-file=2
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=50
+Delegate=yes
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

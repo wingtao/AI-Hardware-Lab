@@ -26,6 +26,10 @@ ESP32-S3-CAM + OV5640 ─ Wi-Fi JPEG ────┤ 两选一
 - 收到 speech_started 时先通知手机停止播放，再发送最近的 JPEG。检查网关收到帧的时间及手机音画时间差，超过 2 秒关闭会话。Qwen 使用 input_image_buffer.append 和纯 Base64。当前每次发问取一帧，节省图像用量，代价是长问题中途移动可能漏看。
 - 未来云端 Agent 负责授权记忆、持续观察和工具调用。它与低延迟语音路径分开，当前未部署。后颈主板到耳侧摄像头的信号完整性也未验证。
 
+### 共享 ECS
+
+北京 2 vCPU、2 GiB 实例只承担网关和音频重采样，模型推理由百炼完成。Vision 使用专用 Linux 账号和独立 Rootless Docker。容器以非 root 身份运行，只读文件系统，不挂载宿主机目录。仅在本机回环地址提供服务，后续由共享 HTTPS 反向代理按域名接入。资源限制、发布、回滚和排错见 [ECS 操作手册](ecs.md)。具体实测状态见 [进度](../progress/README.md)。
+
 ### 选择供应商
 
 默认 `VISION_PROVIDER=qwen`、`DASHSCOPE_API_KEY`、`qwen3.5-omni-flash-realtime`。只在有需要时显式设置 `VISION_PROVIDER=openai` 并配置 `OPENAI_API_KEY` 做对照，默认对照型号为 `gpt-realtime-2.1-mini`。不会自动跨平台重试。可用 `VISION_MODEL` 指定同协议的兼容版本，切换供应商前清除旧值。

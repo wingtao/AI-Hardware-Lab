@@ -18,7 +18,14 @@ async def probe():
     except InvalidStatus as exc:
         if exc.response.status_code != 403:
             raise
-    async with connect(url, additional_headers={"Authorization": "Bearer " + token},
+    headers = {"Authorization": "Bearer " + token}
+    if (os.getenv("VISION_PROVIDER", "qwen") == "qwen" and not os.getenv("DASHSCOPE_API_KEY")):
+        async with connect(url.removesuffix("echo") + "live", additional_headers=headers,
+                           proxy=None, close_timeout=1) as socket:
+            if await socket.recv() != "no_key":
+                raise RuntimeError("expected no_key without DashScope credentials")
+        print("OK: no_key without DashScope credentials")
+    async with connect(url, additional_headers=headers,
                        proxy=None, close_timeout=1) as socket:
         if await socket.recv() != "ready":
             raise RuntimeError("gateway not ready")

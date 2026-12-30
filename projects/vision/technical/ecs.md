@@ -27,6 +27,37 @@ docker --version
 
 若 GetCallerIdentity 成功，但 sts:AssumeRole 返回 AccountLevelIdentityBasedPolicy 和 ImplicitDeny，在 [RAM 用户授权](https://help.aliyun.com/zh/ram/user-guide/grant-permissions-to-the-ram-user)中检查 vision-codex 是否在账号级别绑定了 VisionAssumeDeploy。该策略的默认版本仅允许对 vision-deploy 的完整 ARN 执行 sts:AssumeRole。仅创建策略不会生效。角色的信任策略和 ECS 操作权限分开核对。无需向部署用户开放 RAM 管理或策略列表权限。
 
+## 共享主机的边界
+
+- 专用账号 `vision` 不加入 sudo 或 docker 组，主目录权限 0700。独立的用户级 Docker 只管理本产品。主机上其他服务使用各自的账号、数据目录及端口。
+- [账号资源上限](../deploy/vision.slice.conf)通过 `/etc/systemd/system/user-<vision UID>.slice.d/vision.conf` 生效。0.9 核、640 MiB 内存软阈值、800 MiB 硬上限和 384 个任务覆盖该账号的用户服务。容器限 384 MiB、96 个任务，日志每份 5 MiB，最多两份。这些值是 PoC 预算，不能用来推算并发容量。构建用用户级 systemd，在同一预算内运行。
+- 只映射 `127.0.0.1:8766`。域名确认后先查现有 80/443 监听和证书归属，在共享反向代理中仅新增 Vision 子域名。转发 /ws/echo 和 /ws/live，保留 Authorization 和 WebSocket 升级，设置限速与连接数限制，不对公网转发 /health。勿公开 8766 或直接覆盖整份代理配置。
+- 维护时只操作自己的容器或用户服务。避免全局 Docker 清理、改系统 Docker 配置、重启宿主机或统一改防火墙。日志轮换不限制镜像大小，使用 `docker system df` 和 `df -h` 定期复核空间，保留当前镜像、基础镜像和可回退版本。
+
+### 安装私有引擎和构建环境
+
+适用于 Ubuntu 24.04 amd64。管理员检查账号和端口无冲突，创建专用锁定密码账号，安装 Ubuntu 的 uidmap、rootlesskit、slirp4netns，核对 /etc/subuid 和 /etc/subgid。使用 `loginctl enable-linger vision` 启用用户级服务。按实际 UID 放置上述资源配置后执行 `systemctl daemon-reload`。仅用发行版签名索引下载 docker.io、containerd、runc 和 docker-buildx，使用 dpkg-deb -x 解包到该用户的 ~/engine，链接 buildx 到 ~/.docker/cli-plugins/docker-buildx。私有引擎不随系统自动升级，需复核安全更新，另建目录验证后再切换。
+
+将 [引擎单元](../deploy/vision-docker.service) 放在 ~/.config/systemd/user/，服务器端的部署命令均以 vision 身份执行。Workbench 的非交互登录可能没有用户级会话环境，每次先设置以下变量。
+
+```bash
+export PATH="$HOME/engine/usr/bin:$PATH"
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
+systemctl --user daemon-reload
+systemctl --user enable --now vision-docker.service
+docker info --format '{{json .SecurityOptions}}'
+```
+
+首次安装可用离线包。若上传通道或 Docker Hub 不可用，在独立工作目录保留 gateway 和 deploy 的源码结构，运行 [本机构建脚本](../deploy/build-noble.sh)。它只下载并解包 Ubuntu 运行库，使用 [Python 3.12 锁文件](../deploy/python312-linux-amd64.lock) 验证 wheel 哈希，不在宿主机安装 Python 依赖。可在 systemd-run 中用 --setenv=VISION_PYPI_INDEX=https://mirrors.aliyun.com/pypi/simple/ 指定索引。若下载较慢，可预先按锁文件下载 wheel 到工作目录的 wheelhouse，构建命令添加 `--setenv=PIP_NO_INDEX=1 --setenv=PIP_FIND_LINKS="$PWD/wheelhouse"`。北京实例使用后一种方式，缓存位于 ~/build-v1/wheelhouse。修改依赖时重新核对锁文件与 requirements.txt。构建和首次安装示例适用于 ~/vision 尚不存在的情况。
+
+```bash
+systemd-run --user --wait --pipe --collect --working-directory="$PWD" \
+  --setenv=PATH="$PATH" --setenv=DOCKER_HOST="$DOCKER_HOST" bash deploy/build-noble.sh
+test ! -e "$HOME/vision" && cp -a deploy "$HOME/vision" && "$HOME/vision/deploy.sh" local-image
+~/vision/deploy.sh check
+```
+
 ## 离线安装和验证
 
 部署包面向 Linux x86_64。需要专用普通用户、可工作的 Rootless Docker、Bash、curl、flock、OpenSSL 和 Git。使用该用户运行，避免加入 root 权限的 docker 组。包内包含网关镜像，不含 Docker 引擎。可信构建机可在产品目录执行 `./deploy/package.sh "$HOME/Vision-ECS-amd64.tar.gz"`，记录输出的 SHA-256。经 Workbench 上传到部署用户主目录后核对哈希，首次解压到新建目录。
@@ -40,9 +71,20 @@ mkdir -m 700 vision && tar -xzf Vision-ECS-amd64.tar.gz -C vision
 ~/vision/deploy.sh check
 ```
 
-首次安装生成仅用户可读写的 `~/.local/state/vision/gateway.env`。切勿分享内容。默认只在 127.0.0.1:8766 提供服务。自检覆盖健康、拒绝未授权请求、合成帧和音频回声。配置百炼时通过服务器私有编辑器在该文件增加 DASHSCOPE_API_KEY 后重新运行 install 以重建容器，注意这会切回离线版本。有更新时再运行 sync。手机还需 [WSS 入口](setup.md)，不要公开 8766。
+首次安装生成仅用户可读写的 `~/.local/state/vision/gateway.env`。切勿分享内容。默认只在 127.0.0.1:8766 提供服务。自检覆盖健康、拒绝未授权请求、合成帧和音频回声。配置百炼时通过服务器私有编辑器在该文件增加 DASHSCOPE_API_KEY 后执行 `~/vision/deploy.sh reload`，使用当前镜像重建容器。不要将明文密钥放入命令参数或 Workbench 历史。reload 失败时核查配置文件，旧容器仍使用原来的环境。手机还需 [WSS 入口](setup.md)，不要公开 8766。
 
-## 可选的自动发布
+## 用 Workbench 按需发布
+
+在已配置个人变量和网关 Python 依赖的可信开发环境，从产品目录执行以下命令。无需在服务器保存 Git 凭据。
+
+```bash
+(cd deploy && python3 -B -m unittest test_publish)
+python3 deploy/publish.py "$INSTANCE_ID"
+```
+
+发布脚本先运行本地网关测试。只传 app.py、providers.py、Dockerfile 和 requirements.txt，后两项只用于基线校验。用 vision 身份在同一条远程命令中校验包、构建并验证，服务端用文件锁防止并发切换。重复发布相同内容只做自检。切换会短暂中断会话。失败后先检查旧版本是否恢复，再处理失败版本或配置。Workbench 的临时 HOME 使用独立守护进程，退出时请求关闭该进程的会话。遇到 Forbidden.ResourceSessionLimit 时等待空闲回收，不批量断开他人会话。
+
+## 可选的 Git 定时发布
 
 只在已确认仓库可访问、已发布并保护 `deploy/vision` 分支之后启用。限制该分支的写权限，发布的 Python 能读取网关密钥。私有仓库用服务器上专用的只读仓库凭据，不把凭据写进 URL。以下命令由部署用户首次执行，要求用户级 systemd 和 Rootless Docker 在注销后仍运行。
 
