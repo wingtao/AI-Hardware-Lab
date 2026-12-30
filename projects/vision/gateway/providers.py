@@ -1,6 +1,8 @@
 """Wire formats for one provider connection. Never switch providers on failure."""
 import base64
 import json
+import os
+import re
 import uuid
 
 import numpy as np
@@ -20,6 +22,11 @@ class Qwen:
     audio_delta = "response.audio.delta"
 
     def __init__(self):
+        workspace = os.environ.get("DASHSCOPE_WORKSPACE_ID")
+        if workspace is not None:
+            if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,61}[a-z0-9]", workspace):
+                raise ValueError("Invalid Beijing DashScope workspace ID")
+            self.endpoint = f"wss://{workspace}.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime"
         # One filter per conversation, preserving phase across 40 ms Android packets.
         self.stream = soxr.ResampleStream(24000, 16000, 1, dtype="int16", quality="LQ")
 
@@ -29,7 +36,7 @@ class Qwen:
 
     def setup(self):
         return self.event("session.update", session={
-            "modalities": ["audio", "text"], "voice": "Chelsie",
+            "modalities": ["audio", "text"],
             "instructions": INSTRUCTIONS,
             "audio": {
                 "input": {"format": {"type": "pcm", "sample_rate": 16000}},

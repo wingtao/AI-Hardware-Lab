@@ -1,20 +1,23 @@
 # 随身视觉 AI 助手 · 进度
 
-**当前阶段：ECS 本机回声已通过，待 WSS、百炼实连和上板。** [需求](../requirements/README.md) · [联调手册](../technical/setup.md) · [十轮换卡验收表](acceptance.csv)
+**当前阶段：北京 ECS 已完成百炼真实视觉问答，待公网 WSS、手机和上板验收。** [需求](../requirements/README.md) · [联调手册](../technical/setup.md) · [十轮换卡验收表](acceptance.csv)
 
 | 模块 | 有证据的进展 | 还缺什么 |
 | --- | --- | --- |
 | ESP32-S3-CAM + OV5640 | 已下单。通用 ESP32-S3 目标编译通过，缺少引脚时固件拒绝采集 | 卖家 GPIO 表、实物 PSRAM 及 USB 类型、烧录、断流和图像质量验证 |
 | Android | 调试 APK 已构建，支持后摄、外接取图、预览、本机录放、回声和模型会话 | 真机权限、蓝牙音源与播放路由、低头视角 |
-| 网关 | 本地 Kotlin 客户端与 Python 网关回声联调通过。Qwen 为默认，模拟上游已测 | 百炼北京地域授权、真实语音打断、图像与提问同步、首音延迟和账单 |
-| ECS | 北京实例已用 vision 账号运行 Rootless Docker。已验证 [Workbench 按需发布](../technical/ecs.md)、重复发布、回声及独立引擎重启恢复 | 待专用子域名、证书、WSS 和北京百炼密钥。未启用 Git 定时拉取 |
+| 网关 | 本地 Kotlin 客户端与 Python 网关回声联调通过。北京专属业务空间已接通。Qwen 对蓝色测试图正确回答并返回语音 | 真实语音打断、图像与提问同步、首音延迟和账单 |
+| ECS | 北京实例已用 vision 账号运行 Rootless Docker。已验证 [Workbench 按需发布](../technical/ecs.md)、重复发布、回声及独立引擎重启恢复 | 已部署 Caddy 配置并在本机验证 TLS 转发。待 DNS、443 可达性、正式证书和外网 WSS |
 | 产品体验 | 有验收标准和空表 | 换卡 10 轮，连续运行 30 分钟。锁屏、主动观察、长期记忆和外壳推迟 |
 
 ## 下一步
 
-用户稍后提供专用子域名，核对备案、DNS 和入口后配置共享反向代理、证书和 WSS。手机可先用后摄做本机自检。将 DASHSCOPE_API_KEY 安全配置到服务端，再做真实换卡问答。主板到货后按同一套题复测。不要把模拟响应计作真实识别结果。
+确认 vision.wingtao.com 的 A 记录和 TCP 443 可达性，启用 [公网入口](../technical/ecs.md#公网入口)，从外网核验证书与鉴权。手机先用后摄做自检、回声和真实换卡问答。主板到货后按同一套题复测。不要把模拟响应计作真实识别结果。
 
 ## 记录
+
+- 2026-12-30 · 用户确认已完成阿里云备案或接入。阿里云权威 DNS 查询 vision.wingtao.com 返回 NXDOMAIN。部署角色未获 alidns:DescribeDomainRecords 和 ecs:DescribeSecurityGroupAttribute 权限，未修改 DNS 或安全组。已安装 Caddy，校验配置通过。使用临时证书在 127.0.0.1:18443 验证 TLS 1.3。健康页和无凭据请求 404，错误口令 403，带正确口令的 echo 和 live 均 101 并收到 ready。临时入口已关闭，正式服务尚未启用。
+- 2026-12-30 · 已按北京业务空间 Host 配置 Realtime，Workbench 临时加密传递百炼密钥，清除传输文件，服务端配置 0600。模型返回 session.created 和 session.updated 后，首轮真实音视频请求发现 Chelsie 不受支持。省略 voice 后，以合成语音询问蓝色 JPEG 的颜色，模型回答“这张图是蓝色的。”并返回 72,960 字节 PCM。10 项网关单测通过，修复经 deploy/publish.py 发布后，运行中的 /ws/live 收到 interrupt 和 69,120 字节 PCM。该数值是音频数据量，不代表首音延迟。尚未用手机或板卡验收。
 
 - 2026-12-30 · 北京 ECS 部署完成。临时客户端无可关闭会话，容量恢复后复用 Workbench 通道，无需强制中断他人连接。源码包在实例上通过 SHA-256 校验，阿里云镜像预下载的 15 个 wheel 通过锁文件校验，构建约 141 MB 本机镜像。用户级 Docker 29.1.3 为 rootless，使用 systemd 和 overlay2。账号限 0.9 核、800 MiB、384 个任务，容器只读，限 384 MiB 和 96 个任务。空闲时 docker stats 单次约 43 MiB，未测并发或长时间推流。
 - 2026-12-30 · 运行 `python deploy/publish.py "$INSTANCE_ID"`，vision 账号真实发布成功，远端版本指纹吻合。重复执行同样内容容器 ID 未变。重启 vision-docker.service 后同一容器恢复，`~/vision/deploy.sh check` 再次通过健康、拒绝未授权访问、合成图像帧和 96,000 字节 PCM 回声。用户服务 enabled，Linger=yes，未重启 ECS。仅监听 127.0.0.1:8766，80、443 空闲。容器与 dashscope.aliyuncs.com TLS 1.3 握手成功，/ws/live 在缺密钥时返回 no_key。未请求真实模型，未完成外网手机联调。后续配置域名和密钥后复测。

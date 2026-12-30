@@ -29,6 +29,7 @@ class Flow(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.token = secrets.token_hex(16)
         self.enterContext(patch.dict(os.environ, VISION_TOKEN=self.token, OPENAI_API_KEY="", DASHSCOPE_API_KEY=""))
+        os.environ.pop("DASHSCOPE_WORKSPACE_ID", None)
         os.environ.pop("VISION_PROVIDER", None)
         os.environ.pop("VISION_MODEL", None)
         self.sock = socket.socket()
@@ -139,6 +140,7 @@ class Flow(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(auth, "Bearer local-test")
         self.assertEqual(setup["type"], "session.update")
         config = setup["session"]
+        self.assertNotIn("voice", config)
         self.assertEqual(config["audio"]["input"]["format"]["sample_rate"], 16000)
         self.assertEqual(config["audio"]["output"]["format"]["sample_rate"], 24000)
         self.assertEqual(config["turn_detection"]["type"], "server_vad")
@@ -152,6 +154,20 @@ class Flow(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, OPENAI_API_KEY="unused"):
             async with self.client("live") as ws:
                 self.assertEqual(await ws.recv(), "no_key")
+
+
+class Workspace(unittest.TestCase):
+    def test_workspace_host(self):
+        with patch.dict(os.environ, DASHSCOPE_WORKSPACE_ID="llm-example"):
+            self.assertEqual(Qwen().endpoint, "wss://llm-example.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime")
+            del os.environ["DASHSCOPE_WORKSPACE_ID"]
+            self.assertEqual(Qwen().endpoint, "wss://dashscope.aliyuncs.com/api-ws/v1/realtime")
+
+    def test_reject_url_or_empty_workspace(self):
+        for value in ("", "other.example", "llm-x/redirect", "llm-x@other", "x" * 64):
+            with self.subTest(value=value), patch.dict(os.environ, DASHSCOPE_WORKSPACE_ID=value):
+                with self.assertRaises(ValueError):
+                    Qwen()
 
 
 class Audio(unittest.TestCase):

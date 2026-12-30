@@ -1,0 +1,20 @@
+vision.wingtao.com {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+
+	@vision {
+		method GET
+		path /ws/live /ws/echo
+		header Upgrade websocket
+		header Authorization "Bearer *"
+	}
+	handle @vision {
+		reverse_proxy 127.0.0.1:8766
+	}
+	handle {
+		respond 404
+	}
+}

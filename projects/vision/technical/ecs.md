@@ -71,7 +71,19 @@ mkdir -m 700 vision && tar -xzf Vision-ECS-amd64.tar.gz -C vision
 ~/vision/deploy.sh check
 ```
 
-首次安装生成仅用户可读写的 `~/.local/state/vision/gateway.env`。切勿分享内容。默认只在 127.0.0.1:8766 提供服务。自检覆盖健康、拒绝未授权请求、合成帧和音频回声。配置百炼时通过服务器私有编辑器在该文件增加 DASHSCOPE_API_KEY 后执行 `~/vision/deploy.sh reload`，使用当前镜像重建容器。不要将明文密钥放入命令参数或 Workbench 历史。reload 失败时核查配置文件，旧容器仍使用原来的环境。手机还需 [WSS 入口](setup.md)，不要公开 8766。
+首次安装生成仅用户可读写的 `~/.local/state/vision/gateway.env`。切勿分享内容。默认只在 127.0.0.1:8766 提供服务。自检覆盖健康、拒绝未授权请求、合成帧和音频回声。配置百炼时通过服务器私有编辑器在该文件配置 DASHSCOPE_WORKSPACE_ID 和 DASHSCOPE_API_KEY 后执行 `~/vision/deploy.sh reload`，使用当前镜像重建容器。不要将明文密钥放入命令参数或 Workbench 历史。reload 失败时核查配置文件，旧容器仍使用原来的环境。手机还需 [WSS 入口](setup.md)，不要公开 8766。
+
+## 公网入口
+
+北京实例使用 Ubuntu 的 Caddy。无现有反代时才初始化 [共享配置](../deploy/Caddyfile) 对应的 /etc/caddy/Caddyfile 和 [服务覆盖配置](../deploy/caddy-admin.conf) 对应的 /etc/systemd/system/caddy.service.d/admin.conf。私有管理套接字在 /run/caddy 下。每个域名单独维护一个站点文件。已有反代的主机只合入本站规则，不能覆盖共享配置。
+
+[Vision 站点](../deploy/vision.caddy) 放在 /etc/caddy/sites-enabled/vision.caddy。只允许携带 Bearer 头的 GET WebSocket 升级请求进入 /ws/live 和 /ws/echo，网关再核验口令。不转发健康检查，不开启访问日志。关闭 HTTP 跳转和 HTTP-01 验证，使用 TCP 443 上的 TLS-ALPN-01。签发时需要公网直达该端口，不经过其他 TLS 终止代理。没有配置额外的应用层限速，多人使用前需补上限速和配额。
+
+1. 确认已完成备案与接入。给 wingtao.com 增加 A 记录，主机记录 vision，值为目标 ECS 当前公网 IPv4。确认权威 DNS、公共解析都指向该 ECS，无冲突的 AAAA 记录。
+2. 核对安全组入方向 TCP 443 以及端口占用情况。此方案不需要开放 80、8766 或新增公网 SSH。未确认 DNS 前不启动公网服务。
+3. 首次安装执行 `systemctl daemon-reload` 和 `caddy validate --config /etc/caddy/Caddyfile`。就绪后执行 `systemctl enable --now caddy`。已运行的共享代理后续只执行配置校验和 `systemctl reload caddy`，避免无关站点停机。
+4. 从实例外验证证书链、主机名和 WebSocket。/health 和未带凭据的请求应返回 404，错误口令的升级请求返回 403。可信客户端带正确口令应收到 101 和 ready。只有 /ws/live 使用模型，真实问答会计费。测试用的临时自签证书不能用于手机公网访问。
+5. 配对只需要 gateway.env 的 VISION_TOKEN。通过有权限的私有终端单独查看该字段，不打印整份环境文件。更换口令后用 reload 重建网关。密钥与口令不得入库。
 
 ## 用 Workbench 按需发布
 

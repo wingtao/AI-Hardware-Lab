@@ -1,0 +1,9 @@
+{
+	admin unix//run/caddy/admin.sock
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+	}
+}
+
+import sites-enabled/*.caddy

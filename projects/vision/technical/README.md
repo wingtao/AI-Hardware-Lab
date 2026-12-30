@@ -22,7 +22,7 @@ ESP32-S3-CAM + OV5640 ─ Wi-Fi JPEG ────┤ 两选一
 ### 会话与媒体
 
 - App 从同一单调时钟标记音视频，约每秒两帧。上行消息含 A 或 J、8 字节大端毫秒时间戳、PCM 或 JPEG。模型会话走 /ws/live，本地网关回放走 /ws/echo。两者均要求 Bearer 认证。公网只使用 WSS。
-- 手机收发 24 kHz 单声道有符号 16 位小端 PCM。网关通过 soxr 连续重采样到 16 kHz 供百炼输入，接收 24 kHz 音频直接转发。Qwen 会话使用 server_vad 和 Chelsie 音色。
+- 手机收发 24 kHz 单声道有符号 16 位小端 PCM。网关通过 soxr 连续重采样到 16 kHz 供百炼输入，接收 24 kHz 音频直接转发。Qwen 会话使用 server_vad，省略 voice 使用模型默认音色。实测 Chelsie 在生成语音时返回 InvalidParameter，单看 session.updated 无法发现。
 - 收到 speech_started 时先通知手机停止播放，再发送最近的 JPEG。检查网关收到帧的时间及手机音画时间差，超过 2 秒关闭会话。Qwen 使用 input_image_buffer.append 和纯 Base64。当前每次发问取一帧，节省图像用量，代价是长问题中途移动可能漏看。
 - 未来云端 Agent 负责授权记忆、持续观察和工具调用。它与低延迟语音路径分开，当前未部署。后颈主板到耳侧摄像头的信号完整性也未验证。
 
@@ -34,4 +34,6 @@ ESP32-S3-CAM + OV5640 ─ Wi-Fi JPEG ────┤ 两选一
 
 默认 `VISION_PROVIDER=qwen`、`DASHSCOPE_API_KEY`、`qwen3.5-omni-flash-realtime`。只在有需要时显式设置 `VISION_PROVIDER=openai` 并配置 `OPENAI_API_KEY` 做对照，默认对照型号为 `gpt-realtime-2.1-mini`。不会自动跨平台重试。可用 `VISION_MODEL` 指定同协议的兼容版本，切换供应商前清除旧值。
 
-先验证 [百炼官方摄像头示例](https://github.com/aliyun/alibabacloud-bailian-speech-demo/tree/main/samples/conversation/omni/python)中的时序。现场对照时固定网络、卡片、提问顺序和耳机，分别记录首音、中断、错帧和实际账单。此前价格估算未经控制台验证，不能当作实测单价。
+ECS 按 [百炼实时多模态文档](https://help.aliyun.com/zh/model-studio/realtime) 使用北京业务空间地址。配置 DASHSCOPE_WORKSPACE_ID 时只填控制台 API Host 第一段，网关拼接 `wss://<工作空间 ID>.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime` 和 model 查询参数。若未设置此变量，保留原有北京通用地址兼容旧部署。不要填 HTTP Base URL，也不要把密钥或专属工作空间写进客户端。
+
+参考 [百炼官方摄像头示例](https://github.com/aliyun/alibabacloud-bailian-speech-demo/tree/main/samples/conversation/omni/python)中的时序。现场对照时固定网络、卡片、提问顺序和耳机，分别记录首音、中断、错帧和实际账单。此前价格估算未经控制台验证，不能当作实测单价。

@@ -36,12 +36,14 @@ adb reverse tcp:8766 tcp:8766
 
 ### 真实视觉对话
 
-在电脑上关闭旧网关，再在同一虚拟环境中启动。仅在自己电脑上输入阿里云百炼北京地域的 API Key，确保已开通 qwen3.5-omni-flash-realtime 且有可用额度。网关需能通过 WSS 访问 dashscope.aliyuncs.com。如果使用旧网关的虚拟环境，先重新执行 python -m pip install -r requirements.txt。
+在电脑上关闭旧网关，再在同一虚拟环境中启动。仅在自己电脑上输入阿里云百炼北京地域的 API Key，确保已开通 qwen3.5-omni-flash-realtime 且有可用额度。从控制台 API Host 复制第一个点之前的完整业务空间 ID。网关需能通过 WSS 访问该北京业务空间。如果使用旧网关的虚拟环境，先重新执行 python -m pip install -r requirements.txt。
 
 ```bash
+read -r -p "DashScope workspace ID: " DASHSCOPE_WORKSPACE_ID
+export DASHSCOPE_WORKSPACE_ID
 read -rs -p "DashScope API key: " DASHSCOPE_API_KEY
 VISION_PROVIDER=qwen VISION_MODEL=qwen3.5-omni-flash-realtime DASHSCOPE_API_KEY="$DASHSCOPE_API_KEY" python run.py
-unset DASHSCOPE_API_KEY
+unset DASHSCOPE_API_KEY DASHSCOPE_WORKSPACE_ID
 ```
 
 在 App 输入新的网关口令，点击「AI 对话」。对准卡片等取图后再开口。会持续上传音频和低频图片到自己的网关，网关在检测到说话时向模型附一张最近的图。每次测试后及时停止，真实对话产生费用。先用手机后摄通过下方换卡测试，再更换画面来源。
@@ -58,7 +60,7 @@ docker build -t vision-gateway:poc .
 docker run --rm -p 127.0.0.1:8766:8766 --env-file "$HOME/vision.env" vision-gateway:poc
 ```
 
-在服务器现有 HTTPS 反代配置可信证书与 WebSocket 升级，例如 Caddy 配置 `vision.example.com { reverse_proxy 127.0.0.1:8766 }`（替换成自己的域名）。仅开放受保护的入口，限制访问来源和速率，勿直接公开 8766。App 填 wss://vision.example.com，无需附加路径。北京 ECS 的网关已通过服务器本机回声测试，未配置公网域名和证书。该版本仅用于个人受控测试。
+在服务器现有 HTTPS 反代配置可信证书与 WebSocket 升级。北京实例的 [Caddy 配置与验收](ecs.md#公网入口) 只转发两个会话路径。公网证书签发、外网测试通过后，在 App 网关栏填 `wss://vision.wingtao.com`，无需附加路径。使用服务器生成的 Vision 配对口令，先做「回声」，再做「AI 对话」。勿公开 8766。该版本仅用于个人受控测试。
 
 ## 3　开发板到货
 
