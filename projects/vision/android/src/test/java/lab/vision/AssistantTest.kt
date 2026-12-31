@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AssistantTest {
+    @Test fun onlyExplicitDelegationPermitsAction() {
+        val id="c".repeat(32)
+        listOf(-1,0,4,consentFlags(true,false,true)).forEach {
+            assertEquals("0",goalFlag(it))
+            assertFalse(acceptAction(it,id,"",21,20))
+        }
+        val flags=consentFlags(false,true)
+        assertEquals("1",goalFlag(flags))
+        assertTrue(acceptAction(flags,id,"",21,20))
+        assertFalse(acceptAction(flags,id,"",20,20))
+        assertFalse(acceptAction(flags,"invalid","",21,20))
+        assertFalse(acceptAction(flags,id,"busy",21,20))
+    }
+
     @Test fun privateFolderAndAudioStates() {
         assertTrue(validFolder("项目-A_1"))
         assertFalse(validFolder("../共享"))

@@ -112,6 +112,12 @@ class Perception:
     def listening(self):
         return bool(self.interval and self.ear and not self.voice.closed)
 
+    @property
+    def guarding(self):
+        return self.listening or bool(
+            getattr(self.voice, "goals", None) and self.voice.camera and self.ear and not self.voice.closed
+        )
+
     def ack(self, event):
         if not self.pending or event != self.pending or time.monotonic() > self.deadline:
             return False
@@ -122,7 +128,7 @@ class Perception:
         if not pcm or len(pcm) % 2 or len(pcm) > 9600:
             return
         level = audioop.rms(pcm, 2)
-        if self.listening:
+        if self.guarding:
             self.ear.feed(pcm, level)
         self.rms = 0.92 * self.rms + 0.08 * level
         if level > 850:
@@ -201,6 +207,10 @@ class Perception:
         if not valid():
             return
         sound = LABELS[name]
+        goals = getattr(self.voice, "goals", None)
+        if goals and goals.active:
+            await goals.sample("sound", sound)
+            return
         mem = self.voice.memory
         refs = mem.store.candidates(sound + " " + self.scene) if mem.enabled else {}
         goals = [
@@ -251,6 +261,9 @@ class Perception:
         ) and not self.hearing()
 
     async def consider(self):
+        goals = getattr(self.voice, "goals", None)
+        if goals and (goals.active or goals.queue or goals.pending):
+            return
         now = time.monotonic()
         frame = self.voice.frame
         if (

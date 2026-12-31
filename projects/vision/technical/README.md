@@ -37,6 +37,7 @@ ESP32-S3-CAM + OV5640 ─ Wi-Fi JPEG ────┤ 两选一
 - 手机收发 24 kHz 单声道有符号 16 位小端 PCM。网关通过 soxr 连续重采样到 16 kHz 供百炼输入，接收 24 kHz 音频直接转发。Qwen 会话使用 server_vad，省略 voice 使用模型默认音色。实测 Chelsie 在生成语音时返回 InvalidParameter，单看 session.updated 无法发现。
 - 收到 speech_started 时先通知手机停止播放，再发送最近的 JPEG。检查网关收到帧的时间及手机音画时间差，超过 2 秒关闭会话。Qwen 使用 input_image_buffer.append 和纯 Base64。当前每次发问取一帧，节省图像用量，代价是长问题中途移动可能漏看。
 - [工作旁听](minutes.md)只走流式转写、Hermes 纪要和私有归档。此会话独立于个人记忆和实时问答。[环境声音](acoustic.md)使用同一业务空间。
+- [0.14 多项委托](delegation.md)使用 Hermes 的原生函数调用。已授权的多项任务共享取图，按事件和个人上下文分别决定记录、待办、提醒、汇总或延迟复查，断线休眠，按设备保存执行结果。
 - [0.13 语音助理](voice.md)在同一入口分流。Hermes 和 DeepSeek Flash 处理转写、相关记忆及授权关键帧，Bridge 管理观察、回执和暂停。实时语音仍用 Qwen。主动建议需要额外授权。后颈主板到耳侧摄像头的信号完整性待验证。
 
 ### 共享服务器

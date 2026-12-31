@@ -114,6 +114,8 @@ class Session:
         msg = json.loads(packet[3:])
         op = msg["op"]
         row = self.row()
+        if self.voice and self.voice.goals and await self.voice.goals.control(msg):
+            return
         if self.voice and op not in ("status", "ack", "cancel"):
             if op == "tip_ack":
                 if self.voice.perception.ack(msg.get("event")):
@@ -358,6 +360,8 @@ async def relay(client, upstream, session):
             await client.send(packet)
             if packet == "ready":
                 await session.status()
+                if session.voice and session.voice.goals:
+                    await session.voice.goals.status()
 
     tasks = [asyncio.create_task(f()) for f in (upload, download)]
     try:
@@ -454,6 +458,17 @@ async def main():
                     session.voice.notes_offer = ws.request.headers.get_all("X-Vision-Notes-Offer") == ["1"]
                     session.voice.reserve = acquire
                     session.voice.router, session.voice.warmup = acquire()
+                    if (
+                        multimodal
+                        and session.voice.camera
+                        and ws.request.headers.get_all("X-Vision-Goals") == ["1"]
+                    ):
+                        from goals import Delegate
+                        from acoustic import Ear
+
+                        p = session.voice.perception
+                        p.ear = p.ear or Ear(p)
+                        session.voice.goals = Delegate(session.voice, state)
                     session.voice.perception.start()
                     await relay(ws, session.voice, session)
                 elif enabled:

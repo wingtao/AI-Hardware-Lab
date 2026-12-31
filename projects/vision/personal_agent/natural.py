@@ -72,6 +72,8 @@ class Natural(Realtime):
         self.reserve = None
         self.control_epoch = 0
         self.notes_offer = False
+        self.goals = None
+        self.speaking = False
         self.switching = False
         self.multimodal = multimodal
         self.perception = Perception(self, insight if multimodal else "", acoustic)
@@ -88,7 +90,7 @@ class Natural(Realtime):
 
     def configure(self, session):
         session.update(tools=TOOLS, tool_choice="auto")
-        session["turn_detection"]["silence_duration_ms"] = 460
+        session["turn_detection"]["silence_duration_ms"] = 950 if self.goals else 460
         session["instructions"] = (
             "用简短自然的中文回答当前画面及闲聊。只回答一次。听到用户委托你留意目标、"
             "管理观察、查询或修改个人记忆、撤销许可，必须只调用 assistant，不要朗读确认，绝对不能提前承诺。"
@@ -100,6 +102,8 @@ class Natural(Realtime):
 
     async def close(self):
         self.closed = True
+        if self.goals:
+            await self.goals.close()
         self.perception.stop()
         if self.perception.ear:
             await asyncio.gather(*self.perception.ear.jobs, return_exceptions=True)
@@ -152,7 +156,8 @@ class Natural(Realtime):
     async def event(self, e):
         k = e["type"]
         if k == "input_audio_buffer.speech_started":
-            if self.perception.listening:
+            self.speaking = True
+            if self.perception.guarding:
                 self.perception.ear.begin()
             self.serial += 1
             if self.timer:
@@ -166,7 +171,8 @@ class Natural(Realtime):
             self.uid = e.get("item_id")
             return await super().event(e)
         if k == "input_audio_buffer.speech_stopped":
-            if self.perception.listening:
+            self.speaking = False
+            if self.perception.guarding:
                 self.perception.ear.finish()
             self.perception.boundary = int(time.time() * 1000)
             self.timer = asyncio.create_task(self.absent(self.serial))
@@ -231,10 +237,12 @@ class Natural(Realtime):
                 await self.release(False)
                 self.answer = "主动建议已关闭。"
                 self.perception.stop()
+                if self.goals:
+                    self.goals.pause_sounds()
                 await s.emit("consent", feature="tips", enabled=False)
                 await self.receipt()
                 return await self.say(self.answer)
-            if self.perception.listening:
+            if self.perception.guarding:
                 ear = self.perception.ear
                 # Nothing heard by the ambient sampler can become an instruction. VAD is
                 # fallible too: require a separate foreground verdict before using ASR.
@@ -267,9 +275,31 @@ class Natural(Realtime):
             facts = [[r["id"], r["kind"], r["topic"], r["fact"]] for r in rows.values()]
             request = json.loads(prompt(text, facts, state))
             request["背景"] = self.perception.details()
+            if self.goals and self.camera:
+                request.update(mode="intent", 委托=self.goals.context())
             decision = await self.router.infer(json.dumps(request, ensure_ascii=False))
             if self.closed or seq != self.serial or epoch != self.control_epoch:
                 return
+            if request.get("mode") == "intent":
+                task_reference = decision.get("op") in ("recall", "forget") and re.search(
+                    "任务|委托|观察记录|待办|代办|提醒", text
+                )
+                if decision.get("op") == "delegate" or task_reference:
+                    request["mode"] = "delegate"
+                    task = await self.router.infer(json.dumps(request, ensure_ascii=False))
+                    if self.closed or seq != self.serial or epoch != self.control_epoch:
+                        return
+                    decision = await self.goals.command(task.get("calls", []), text)
+                elif decision.get("op") not in (
+                    "chat",
+                    "fact",
+                    "recall",
+                    "forget",
+                    "camera_off",
+                    "tips_off",
+                    "memory_off",
+                ):
+                    decision = {"op": "private", "reply": "这次没有确认委托，请再说一遍。"}
             op = decision["op"]
             if (
                 op == "chat"
@@ -297,7 +327,7 @@ class Natural(Realtime):
                     decision = {"op": op, "topic": check["topic"], "id": 0, "quote": text, "kind": "计划"}
             # Fail closed on explicit native stop/pause decisions. Native calls cannot
             # grant permissions, start sampling, resume sampling or erase facts.
-            if self.native in ("memory_off", "camera_off"):
+            if not self.goals and self.native in ("memory_off", "camera_off"):
                 op = self.native
             elif state != "idle" and self.native in ("pause", "cancel") and op in ("chat", "status"):
                 op = self.native
@@ -346,6 +376,8 @@ class Natural(Realtime):
         mem = self.memory
         key = d.get("id", 0)
         old = rows.get(key) if type(key) is int else None
+        if op == "private":
+            return d["reply"], False
         if op == "chat":
             return None, False
         if op == "memory_off":
@@ -354,11 +386,15 @@ class Natural(Realtime):
             return "自动记忆已关闭，已有记录保留。", True
         if op == "tips_off":
             self.perception.stop()
+            if self.goals:
+                self.goals.pause_sounds()
             await s.emit("consent", feature="tips", enabled=False)
             return "主动建议已关闭。", False
         if op == "camera_off":
             self.perception.stop()
             self.camera = False
+            if self.goals:
+                self.goals.suspend()
             await s.cancel_watch()
             await s.emit("consent", feature="camera", enabled=False)
             return "已关闭持续观察。", False

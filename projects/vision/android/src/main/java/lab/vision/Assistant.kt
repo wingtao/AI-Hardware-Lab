@@ -34,6 +34,11 @@ internal fun insightMode(flags: Int) = when {
     else -> "normal"
 }
 
+internal fun goalFlag(flags: Int) = memoryFlag(flags >= 0 && flags and 5 == 5)
+
+internal fun acceptAction(flags: Int, id: String, pending: String, expires: Long, now: Long) =
+    goalFlag(flags) == "1" && pending.isEmpty() && id.matches(Regex("[0-9a-f]{32}")) && expires > now
+
 internal fun soundFlag(flags: Int) = memoryFlag(flags >= 0 && flags and 9 == 9)
 
 private fun nonce() = UUID.randomUUID().toString().replace("-", "")
@@ -57,7 +62,7 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
         root.addView(this)
     }
     private val memories = TextView(ctx).apply { isSaveEnabled = false }
-    private val debug = TextView(ctx)
+    private val debug = TextView(ctx).apply { isSaveEnabled=false }
     private var offset = 0
     private var send: ((String) -> Boolean)? = null
     private var task = ""
@@ -75,7 +80,7 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
     }
 
     fun ready(address: String): Boolean {
-        identity = "voice13:" + address.trim().trimEnd('/')
+        identity = "voice14:" + address.trim().trimEnd('/')
         flags = prefs.getInt(identity,-1)
         return flags >= 0
     }
@@ -85,12 +90,12 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
         val choices = booleanArrayOf(known && flags and 2 != 0, known && flags and 4 != 0,
             known && flags and 8 != 0, known && flags and 16 != 0)
         val title = TextView(ctx).apply {
-            text = "对话时语音和画面传至东京，百炼实时问答。开主动建议后，百炼还会分析最长 2.4 秒的声音片段。DeepSeek 接收转写、相关记忆、关键画面及声音类别。会计费。无法辨别说话人，请在私人环境使用并征得在场者同意。\n\n说“大家都同意了，开始记录工作讨论”可切换到安静旁听，纪要存入东京私有目录。选择可在设置中撤销。停止采集或离开页面即停止监听。"
+            text = "对话时语音和画面传至东京，百炼实时问答。开启委托或主动建议后，百炼会分析最长 2.4 秒的声音片段。委托和结果私存东京，可查询删除。明确指定时可检索纪要。DeepSeek 接收转写、相关记忆、关键画面及声音类别。会计费。无法辨别说话人，请在私人环境使用并征得在场者同意。\n\n说“大家都同意了，开始记录工作讨论”可切换到安静旁听，纪要存入东京私有目录。选择可在设置中撤销。停止采集或离开页面即停止监听。"
             setPadding(48,42,48,18)
         }
         AlertDialog.Builder(ctx).setCustomTitle(title)
             .setMultiChoiceItems(arrayOf("自动记忆 · 个人信息摘录保存在东京，可查看和删除",
-                "按委托观察 · 说出目标后留意五分钟",
+                "多项委托 · 最多 6 项，30 分钟或 300 次采样，断线暂停。声音委托需开主动建议",
                 "主动建议 · 结合环境声、画面和计划提醒。最多 60 次判断，声音分类另计",
                 "节省用量 · 场景采样间隔从 8 秒延长到 22 秒"),choices) { _,i,on -> choices[i]=on }
             .setPositiveButton("启用助理") { _,_ -> save(consentFlags(choices[0],choices[1],choices[2],choices[3])); done() }
@@ -125,8 +130,20 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
                         transmit("delete") { put("id",if(id=="全部") "all" else id) }
                 }.setNegativeButton("返回",null).show()
         }
+        var page=0
+        action("查看委托和记录") { page=0; transmit("results") }
+        action("下一页委托记录") { page+=12; transmit("results"){ put("offset",page) } }
+        action("删除委托和记录") {
+            val input=EditText(ctx).apply { hint="委托编号，或输入「全部」"; isSaveEnabled=false }
+            AlertDialog.Builder(ctx).setTitle("删除委托及其全部记录").setView(input)
+                .setPositiveButton("确认删除") { _,_ ->
+                    val id=input.text.toString().trim().removePrefix("#")
+                    if (id=="全部" || id.matches(Regex("[0-9]{1,12}")))
+                        transmit("erase_goals") { put("id",if(id=="全部") "all" else id) }
+                }.setNegativeButton("返回",null).show()
+        }
         panel.addView(debug)
-        action("停止观察") { transmit("cancel") }
+        action("停止全部观察") { stopAudio(); transmit("cancel") }
     }
 
     fun request(original: Request): Request {
@@ -135,7 +152,7 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
         val id = prefs.getString(key,null) ?: nonce().also { check(prefs.edit().putString(key,it).commit()) }
         return original.newBuilder().header("X-Vision-PA","1").header("X-Vision-Device",id)
             .header("X-Vision-Voice","1").header("X-Vision-Notes-Offer","1")
-            .header("X-Vision-Multimodal","1")
+            .header("X-Vision-Multimodal","1").header("X-Vision-Goals",goalFlag(flags))
             .header("X-Vision-Insight",insightMode(flags))
             .header("X-Vision-Acoustic",soundFlag(flags))
             .header("X-Vision-Observe",memoryFlag(flags and 4 != 0))
@@ -185,6 +202,15 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
                 }
                 save(flags and mask.inv())
                 memories.text=""
+            }
+            "goals" -> debug.text=msg.optString("text")
+            "action" -> {
+                val expires=msg.optLong("expires")
+                if (!acceptAction(flags,id,pending,expires,System.currentTimeMillis())) return
+                val text=msg.optString("text").take(80)
+                note.text=text
+                pending="act"+id
+                speakWhenIdle(pending,text,expires)
             }
             "tip" -> {
                 val expires=msg.optLong("expires")
@@ -259,6 +285,7 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
                                     if (utteranceId != id || pending != id || engine !== tts) return@post
                                     if (reminder && !prefs.edit().putString("receipt","done:$id").commit()) return@post error()
                                     stopAudio()
+                                    if (id.startsWith("act")) transmit("action_ack") { put("event",id.drop(3)) }
                                     if (id.startsWith("tip")) transmit("tip_ack") { put("event",id.drop(3)) }
                                     if (reminder) transmit("ack") { put("event",id) }
                                 }
@@ -285,7 +312,7 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
     }
 
     fun speaking() {
-        if (pending.startsWith("tip") || pending.startsWith("reply")) stopAudio()
+        if (pending.startsWith("act") || pending.startsWith("tip") || pending.startsWith("reply")) stopAudio()
     }
 
     fun close() {

@@ -37,8 +37,26 @@ def serve():
     config = json.loads(sys.stdin.readline())
     restrict_hermes(config)
 
-    def new(notes=False):
-        agent = AIAgent(
+    from goal_tools import INTENT, CONTROL, EXECUTE, PLAN as DELEGATE, ACT, OBSERVE
+
+    class PrivateAgent(AIAgent):
+        # Hermes parses native function calls. Hand the batch to the authenticated
+        # session for transactional validation. Never enter the built-in executor.
+        def _execute_tool_calls(self, assistant_message, messages, *args, **kwargs):
+            calls = assistant_message.tool_calls
+            batch = []
+            for call in calls:
+                f = call.function
+                if f.name not in self.valid_tool_names:
+                    raise ValueError("unknown function")
+                batch.append([f.name, json.loads(f.arguments)])
+            self.batch = batch
+
+        def _handle_max_iterations(self, *args, **kwargs):
+            return ""
+
+    def new(notes=False, tools=None):
+        agent = PrivateAgent(
             model=config["model"],
             provider="custom",
             api_mode="chat_completions",
@@ -46,18 +64,19 @@ def serve():
             base_url=config["url"],
             enabled_toolsets=[],
             max_iterations=1,
-            max_tokens=1100 if notes else 220,
+            max_tokens=1100 if notes or tools else 220,
             quiet_mode=True,
             skip_context_files=True,
             skip_memory=True,
             request_overrides={
                 "temperature": 0,
-                "response_format": {"type": "json_object"},
+                **({"tool_choice": "required"} if tools else {"response_format": {"type": "json_object"}}),
                 "extra_body": thinking(config),
             },
         )
-        agent.tools = []
-        agent.valid_tool_names = set()
+        agent.tools = tools or []
+        agent.batch = []
+        agent.valid_tool_names = {t["function"]["name"] for t in agent.tools}
         agent._persist_disabled = True
         return agent
 
@@ -67,8 +86,10 @@ def serve():
         try:
             row = json.loads(raw)
             notes = row.get("mode") == "minutes"
-            if notes:
-                agent = new(True)
+            mode = row.get("mode")
+            tools = {"delegate": CONTROL, "act": EXECUTE}.get(mode)
+            if notes or tools or mode == "observe":
+                agent = new(True, tools)
             # Project only relevant entries into an isolated official memory snapshot.
             mem = MemoryStore()
             mem.user_entries = [f"#{i} {kind} {topic} {fact}" for i, kind, topic, fact in row["已有资料"]]
@@ -85,12 +106,18 @@ def serve():
                         image_url=dict(url="data:image/jpeg;base64," + image),
                     ),
                 ]
-            instruction = {"minutes": SUMMARY, "sound": SOUND, "plan_review": PLAN}.get(
-                row.get("mode"), SCENE if image else ROUTE
-            )
+            instruction = {
+                "intent": INTENT,
+                "delegate": DELEGATE,
+                "act": ACT,
+                "observe": OBSERVE,
+                "minutes": SUMMARY,
+                "sound": SOUND,
+                "plan_review": PLAN,
+            }.get(row.get("mode"), SCENE if image else ROUTE)
             result = agent.run_conversation(message, system_message=instruction, conversation_history=[])
             usage = [int(result.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read_tokens")]
-            parsed = json.loads(result["final_response"])
+            parsed = {"calls": agent.batch} if tools else json.loads(result["final_response"])
             parsed["_usage"] = usage
             print("PA_RESULT " + json.dumps(parsed), flush=True)
         except Exception as e:
@@ -164,22 +191,27 @@ class Router:
         import asyncio
 
         await self.warm()
+        request = json.loads(data)
+        mode = request.get("mode")
         async with self.lock:
             self.write(data)
             try:
                 result = json.loads(
-                    await asyncio.wait_for(self.read(b"PA_RESULT "), 18 if '"mode": "minutes"' in data else 6)
+                    await asyncio.wait_for(
+                        self.read(b"PA_RESULT "),
+                        18 if mode in ("minutes", "delegate", "act", "observe") else 6,
+                    )
                 )
                 counts = result.pop("_usage", [0, 0, 0])
                 if all(type(x) is int for x in counts):
                     print(
                         "pa_usage",
-                        "minutes"
-                        if '"mode": "minutes"' in data
+                        mode
+                        if mode in ("minutes", "delegate", "act", "observe")
                         else "sound"
-                        if '"mode": "sound"' in data
+                        if mode == "sound"
                         else "vision"
-                        if '"image":' in data
+                        if "image" in request
                         else "voice",
                         *counts,
                         flush=True,
