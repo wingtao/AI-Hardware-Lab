@@ -27,7 +27,8 @@ ESP32-S3-CAM + OV5640 ─ Wi-Fi JPEG ────┤ 两选一
 
 ### 会话与媒体
 
-- [Android 0.5 外接预览](../android/src/main/java/lab/vision/Board.kt)先请求 /capture。旧板在一个工作线程上串行取图和解码，相邻请求起点至少相隔 100 ms，扣除已用时间。若响应头 X-Vision-Stream 为 mjpeg-v1，则同地址改用 /stream。流中断或解析失败后，本次会话退回 /capture。停止时取消正在读取的请求，主线程最多留一张待显示图片。帧率按交给 ImageView 的帧数和实际间隔计算，不代表传感器曝光频率。断图仍有 3 秒停止保护。
+- [Android 0.6 外接预览](../android/src/main/java/lab/vision/Board.kt)先请求 /capture。旧板在一个工作线程上串行取图和解码，相邻请求起点至少相隔 100 ms，扣除已用时间。若响应头 X-Vision-Stream 为 mjpeg-v1，则同地址改用 /stream。流中断或解析失败后，本次会话退回 /capture。停止时取消正在读取的请求，主线程最多留一张待显示图片。帧率按交给 ImageView 的帧数和实际间隔计算，不代表传感器曝光频率。
+- 热点兼容模式默认关闭，开启后只请求 /capture，相邻请求起点最少间隔 350 ms。取图失败时首次等待 250 ms，随后每次等 500 ms，成功后重置。外接「仅预览」约 1.5 秒没有新画面时清除旧图并提示重试，约 8 秒仍无画面就停止。收音模式与手机后摄保留 3 秒断流保护，手动停止和离开页面会取消当前请求。
 - [连续流固件](../firmware/vision_cam/preview.h)在端口 80 提供 multipart/x-mixed-replace，边界 visionframe，逐帧携带 Content-Length，JPEG 不超过 512 KiB。每次仅服务一个流客户端，新连接替代旧连接。取帧间隔至少 84 ms，慢客户端单帧写入预算 800 ms，失败后释放帧和连接。两种接口均只用于可信局域网。
 - App 用手机端单调时钟标记音视频。外接时间戳取请求开始或流帧头开始读取的时间，无法给出真实曝光时间。网关图像发送间隔至少 500 ms，队列已有 64,000 字节时跳过本帧。上行消息含 A 或 J、8 字节大端毫秒时间戳、PCM 或 JPEG。模型会话走 /ws/live，本地网关回放走 /ws/echo。两者均要求 Bearer 认证。公网会话只使用 WSS。Android 的「检查连接」不请求媒体权限。对预设公网域名先用 HTTP/1.1 匿名访问根路径，不跟随重定向，每次限时 5 秒。若未验证到提示页，再用默认协议对照。OkHttp 的 WebSocket 不提供普通 HTTP 请求的阶段回调，因此 HTTPS 探测的 DNS、TCP 和 TLS 阶段仅代表该次探测。填入口令后独立检查 /ws/echo 的 ready。其他网关直接检查回声端点。连接异常按 HTTP 状态、DNS、证书、TLS、超时与断连分类，界面不显示原始异常或请求头。
 - 手机收发 24 kHz 单声道有符号 16 位小端 PCM。网关通过 soxr 连续重采样到 16 kHz 供百炼输入，接收 24 kHz 音频直接转发。Qwen 会话使用 server_vad，省略 voice 使用模型默认音色。实测 Chelsie 在生成语音时返回 InvalidParameter，单看 session.updated 无法发现。

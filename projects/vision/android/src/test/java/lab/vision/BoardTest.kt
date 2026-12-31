@@ -49,6 +49,7 @@ class BoardTest {
     }
 
     private fun simulatedBoard(advertise: Boolean, frames: Int, hold: CountDownLatch? = null,
+                               compatible: Boolean = false, unavailable: IntRange = IntRange.EMPTY,
                                run: (Board, List<String>) -> Unit) {
         val requests = java.util.concurrent.CopyOnWriteArrayList<String>()
         val server = ServerSocket().apply { bind(InetSocketAddress("127.0.0.1",0)) }
@@ -61,6 +62,13 @@ class BoardTest {
                     requests.add(path)
                     val output = connection.getOutputStream()
                     fun line(text: String) = output.write((text + "\r\n").toByteArray())
+                    if (requests.size in unavailable) {
+                        line("HTTP/1.1 503 Service Unavailable")
+                        line("Connection: close")
+                        line("Content-Length: 0")
+                        line("")
+                        return@use
+                    }
                     line("HTTP/1.1 200 OK")
                     line("Connection: close")
                     if (path == "/capture") {
@@ -79,16 +87,17 @@ class BoardTest {
                             output.write(bytes,10,bytes.size-10)
                             output.flush()
                         }
-                        hold?.await(3,TimeUnit.SECONDS)
+                        hold?.await(2200, TimeUnit.MILLISECONDS)
                     }
                 }
             } catch (e: SocketException) { if (!server.isClosed) throw e }
         }
-        val local = OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).addInterceptor { chain ->
+        val local = OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY)
+            .readTimeout(1500, TimeUnit.MILLISECONDS).addInterceptor { chain ->
             val req = chain.request()
             chain.proceed(req.newBuilder().url("http://127.0.0.1:${server.localPort}${req.url.encodedPath}").build())
         }.build()
-        val board = Board("192.168.1.2", local)
+        val board = Board("192.168.1.2", local, compatible)
         try { run(board,requests) }
         finally {
             board.cancel()
@@ -97,6 +106,59 @@ class BoardTest {
             responder.join(1000)
             local.connectionPool.evictAll()
             local.dispatcher.executorService.shutdown()
+        }
+    }
+
+    @Test fun longerRecoveryOnlyForLocalBoardPreview() {
+        assertEquals(FrameState.ACTIVE, frameState(1499, true))
+        assertEquals(FrameState.RETRYING, frameState(1500, true))
+        assertEquals(FrameState.RETRYING, frameState(7999, true))
+        assertEquals(FrameState.STOP, frameState(8000, true))
+        assertEquals(FrameState.ACTIVE, frameState(2999, false))
+        assertEquals(FrameState.STOP, frameState(3000, false))
+        assertEquals("取图超时", boardIssue(java.net.SocketTimeoutException()))
+        assertEquals("画面格式异常", boardIssue(java.net.ProtocolException()))
+    }
+
+    @Test(timeout=5000) fun compatibilitySkipsAdvertisedStream() {
+        assertEquals(250L, pollDelayMs(100, true))
+        assertEquals(0L, pollDelayMs(500, true))
+        simulatedBoard(true, 2, compatible = true) { board, requests ->
+            var shown = 0
+            board.receive(System::currentTimeMillis) { _, _, streaming ->
+                assertFalse(streaming)
+                if (++shown == 3) board.cancel()
+            }
+            assertEquals(List(3) { "/capture" }, requests)
+        }
+    }
+
+    @Test(timeout=8000) fun previewRecoversAfterFirstFrameAndSeveralFailures() {
+        simulatedBoard(false, 0, unavailable = 2..9) { board, requests ->
+            val stamps = mutableListOf<Long>()
+            board.receive(System::currentTimeMillis) { stamp, bytes, _ ->
+                assertArrayEquals(image, bytes)
+                stamps.add(stamp)
+                if (stamps.size == 2) board.cancel()
+            }
+            assertEquals(10, requests.size)
+            assertEquals(FrameState.RETRYING, frameState(stamps.last()-stamps.first(), true))
+            assertNull(board.issue)
+        }
+    }
+
+    @Test(timeout=5000) fun cancelDuringRetryDoesNotStartAnotherRequest() {
+        simulatedBoard(false, 0, unavailable = 1..100) { board, requests ->
+            val worker = thread {
+                board.receive(System::currentTimeMillis) { _, _, _ -> fail("unexpected frame") }
+            }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (board.issue == null && System.nanoTime() < deadline) Thread.sleep(5)
+            assertEquals("开发板返回 HTTP 503", board.issue)
+            board.cancel()
+            worker.join(1000)
+            assertFalse(worker.isAlive)
+            assertEquals(listOf("/capture"), requests)
         }
     }
 
@@ -122,6 +184,18 @@ class BoardTest {
             }
             assertEquals(listOf(false)+List(24){true}+listOf(false,false),seen)
             assertEquals(listOf("/capture","/stream","/capture","/capture"),requests)
+        }
+    }
+
+    @Test(timeout=6500) fun stalledStreamAfterSnapshotResumesWithSnapshots() {
+        simulatedBoard(true, 0, CountDownLatch(1)) { board, requests ->
+            val seen = mutableListOf<Boolean>()
+            board.receive(System::currentTimeMillis) { _, _, streaming ->
+                seen.add(streaming)
+                if (seen.size == 3) board.cancel()
+            }
+            assertEquals(listOf(false, false, false), seen)
+            assertEquals(listOf("/capture", "/stream", "/capture", "/capture"), requests)
         }
     }
 

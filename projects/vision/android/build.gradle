@@ -10,8 +10,8 @@ android {
         applicationId 'lab.vision'
         minSdk 26
         targetSdk 35
-        versionCode 5
-        versionName '0.5'
+        versionCode 6
+        versionName '0.6'
         // Only the optional personal test build starts with a remote endpoint.
         def cloud = providers.gradleProperty('visionCloud').orNull == 'true'
         resValue 'string', 'gateway_default', cloud ? 'wss://vision.wingtao.com' : 'ws://127.0.0.1:8766'

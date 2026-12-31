@@ -11,7 +11,25 @@ import java.net.Proxy
 import java.util.concurrent.TimeUnit
 
 private const val MAX_JPEG = 524288L
-internal fun pollDelayMs(elapsed: Long) = (100L - elapsed).coerceAtLeast(0L)
+internal fun pollDelayMs(elapsed: Long, compatible: Boolean = false) =
+    ((if (compatible) 350L else 100L) - elapsed).coerceAtLeast(0L)
+
+internal enum class FrameState { ACTIVE, RETRYING, STOP }
+
+// Only local board preview may wait longer. Never extend microphone sessions.
+internal fun frameState(ageMs: Long, boardPreview: Boolean) = when {
+    ageMs >= (if (boardPreview) 8000 else 3000) -> FrameState.STOP
+    boardPreview && ageMs >= 1500 -> FrameState.RETRYING
+    else -> FrameState.ACTIVE
+}
+
+internal fun boardIssue(error: IOException) = when (error) {
+    is java.io.InterruptedIOException -> "取图超时"
+    is java.net.NoRouteToHostException -> "无法到达开发板"
+    is java.net.ConnectException -> "无法连接开发板"
+    is ProtocolException -> "画面格式异常"
+    else -> "取图连接中断"
+}
 
 // The preview and microphone share the uplink. Never send a burst to catch up.
 internal class ImagePacer {
@@ -69,12 +87,17 @@ internal class Board(
     ip: String,
     private val http: Call.Factory = OkHttpClient.Builder().followRedirects(false)
         .proxy(Proxy.NO_PROXY).connectTimeout(1500, TimeUnit.MILLISECONDS)
-        .readTimeout(1500, TimeUnit.MILLISECONDS).build()
+        .readTimeout(1500, TimeUnit.MILLISECONDS).build(),
+    private val compatible: Boolean = false
 ) {
-    private val snapshot = Request.Builder().url(cameraUrl(ip)).build()
+    private val snapshot = Request.Builder().url(cameraUrl(ip))
+        .header("Connection", "close").build()
     private val stream = snapshot.newBuilder().url(snapshot.url.newBuilder().encodedPath("/stream").build()).build()
     @Volatile private var current: Call? = null
     @Volatile var cancelled = false
+        private set
+
+    @Volatile var issue: String? = null
         private set
 
     fun cancel() {
@@ -93,25 +116,35 @@ internal class Board(
 
     // One worker per session. Read /capture first so existing boards need no update.
     fun receive(now: () -> Long, display: (Long, ByteArray, Boolean) -> Unit) {
-        var allowStream = true
-        var failures = 0
+        var allowStream = !compatible
+        var retryDelay = 250L
         while (!cancelled) {
             val start = now()
             var advertised = false
+            var httpError: String? = null
             try {
                 request(snapshot) { response ->
                     val body = requireNotNull(response.body)
-                    expect(response.isSuccessful && body.contentType()?.subtype == "jpeg")
+                    if (!response.isSuccessful) {
+                        httpError = "开发板返回 HTTP ${response.code}"
+                        throw IOException()
+                    }
+                    expect(body.contentType()?.subtype == "jpeg")
                     val source = body.source()
                     expect(!source.request(MAX_JPEG + 1))
                     val bytes = jpeg(source.readByteArray())
                     advertised = response.header("X-Vision-Stream") == "mjpeg-v1"
                     if (!cancelled) display(start, bytes, false)
                 }
-                failures = 0
+                issue = null
+                retryDelay = 250L
             } catch (e: IOException) {
                 if (cancelled) return
-                if (++failures >= 3) throw e
+                issue = httpError ?: boardIssue(e)
+                // The UI watchdog bounds the total outage, including blocked reads.
+                Thread.sleep(retryDelay)
+                retryDelay = 500L
+                continue
             }
             if (advertised && allowStream && !cancelled) {
                 // Fall back to snapshots for the rest of this session if streaming fails.
@@ -128,9 +161,12 @@ internal class Board(
                             if (!cancelled) display(stamp, data, true)
                         }
                     }
-                } catch (_: IOException) { if (cancelled) return }
+                } catch (e: IOException) {
+                    if (cancelled) return
+                    issue = boardIssue(e)
+                }
             }
-            val wait = pollDelayMs(now()-start)
+            val wait = pollDelayMs(now()-start, compatible)
             if (wait > 0 && !cancelled) Thread.sleep(wait)
         }
     }

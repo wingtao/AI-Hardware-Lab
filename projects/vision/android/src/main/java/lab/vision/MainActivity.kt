@@ -33,6 +33,7 @@ class MainActivity : Activity() {
         .pingInterval(10, TimeUnit.SECONDS).build()
     private lateinit var source: Switch
     private lateinit var ip: EditText
+    private lateinit var compatible: Switch
     private lateinit var endpoint: EditText
     private lateinit var token: EditText
     private lateinit var image: ImageView
@@ -67,7 +68,16 @@ class MainActivity : Activity() {
         }
         ip = field("开发板 IP，例如 192.168.1.25")
         ip.visibility = View.GONE
-        source.setOnCheckedChangeListener { _, on -> ip.visibility = if(on) View.VISIBLE else View.GONE }
+        compatible = Switch(this).apply {
+            text = "热点兼容模式 · 单帧约 3 帧/秒"
+            visibility = View.GONE
+            controls.add(this)
+            root.addView(this)
+        }
+        source.setOnCheckedChangeListener { _, on ->
+            ip.visibility = if (on) View.VISIBLE else View.GONE
+            compatible.visibility = ip.visibility
+        }
         texture = TextureView(this)
         image = ImageView(this)
         root.addView(FrameLayout(this).apply {
@@ -203,6 +213,7 @@ class MainActivity : Activity() {
         private var voice: Voice? = null
         private var ready = false
         private var last = SystemClock.elapsedRealtime()
+        private var retrying = false
         private var frames = 0
         private var sent = 0
         private var previousMode = AudioManager.MODE_NORMAL
@@ -304,7 +315,7 @@ class MainActivity : Activity() {
             val external = source.isChecked
             texture.alpha = if (external) 0f else 1f
             if (external) {
-                val cam = Board(ip.text.toString().trim())
+                val cam = Board(ip.text.toString().trim(), compatible = compatible.isChecked)
                 board = cam
                 poll(cam)
             } else {
@@ -329,7 +340,25 @@ class MainActivity : Activity() {
         private fun watchdog() {
             if (closed) return
             if (feedback?.finishedCapture == true) return
-            if (SystemClock.elapsedRealtime()-last > 3000) return stop("画面中断，已停止")
+            val cam = board
+            val age = SystemClock.elapsedRealtime() - last
+            when (frameState(age, cam != null && mode.isEmpty())) {
+                FrameState.STOP -> {
+                    if (cam == null) return stop("画面中断，已停止")
+                    val reason = cam.issue ?: "未收到新画面"
+                    val hint = if (compatible.isChecked) "检查热点设备和 IP" else "可试热点兼容模式"
+                    return stop("$reason，已停止 · $hint")
+                }
+                FrameState.RETRYING -> {
+                    if (!retrying) {
+                        retrying = true
+                        image.setImageDrawable(null)
+                        stats.text = ""
+                    }
+                    status.text = "${cam?.issue ?: "等待新画面"} · 正在重试（${age / 1000} 秒）"
+                }
+                FrameState.ACTIVE -> Unit
+            }
             loop.postDelayed({ watchdog() }, 500)
         }
 
@@ -339,8 +368,10 @@ class MainActivity : Activity() {
                     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     cam.receive(SystemClock::elapsedRealtime) { stamp, bytes, stream ->
                         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                        require(bounds.outWidth in 1..1280 && bounds.outHeight in 1..1280)
-                        val bitmap = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
+                        if (bounds.outWidth !in 1..1280 || bounds.outHeight !in 1..1280)
+                            throw java.net.ProtocolException()
+                        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                            ?: throw java.net.ProtocolException()
                         if (closed || cam.cancelled) return@receive
                         // At most one undrawn frame. A busy UI must not replay a backlog.
                         val old = pendingFrame.getAndSet(Preview(stamp, bitmap, bytes, stream))
@@ -386,14 +417,19 @@ class MainActivity : Activity() {
         }
 
         private fun frame(stamp: Long, bytes: ByteArray) {
-            last = stamp
+            // A slow but fresh snapshot just reached the screen. Measure the local
+            // preview gap from display, retaining capture time for audio sessions.
+            last = if (board != null && mode.isEmpty()) SystemClock.elapsedRealtime() else stamp
             frames++
             if (feedback?.finishedCapture == true) return
             val socket = ws
             if (mode == "local") {
                 prepareVoice(null)
             } else if (mode.isEmpty()) {
-                if (frames == 1) status.text = "本地预览 · 未收音"
+                if (frames == 1 || retrying) {
+                    status.text = if (retrying) "画面已恢复 · 未收音" else "本地预览 · 未收音"
+                    retrying = false
+                }
             } else if (socket != null && ready && upload.allow(SystemClock.elapsedRealtime(), socket.queueSize())) {
                 if (!socket.send(packet('J', stamp, bytes))) return stop("上传失败")
                 sent++
