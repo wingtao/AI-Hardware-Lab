@@ -18,6 +18,7 @@ TEXTS = {
     "edit": "刚才那个改成只做记录，不用提醒了。",
     "done": "钥匙已经带到摄影棚了，这件事完成了。",
     "delay": "我答应十分钟之内整理好报告。",
+    "soon": "我答应一分钟之内整理好报告。",
     "timeline": "今天还有哪些事情没办完？",
     "change": "我改主意了，去摄影棚改成带水杯，钥匙不用带了。",
 }
@@ -110,6 +111,7 @@ async def run(stage, new):
         "latency": ["task", "edit"],
         "done": ["plan", "done"],
         "delay": ["delay", "timeline"],
+        "soon": ["soon", "timeline"],
         "busy": ["plan"],
     }[stage]
     pcm = await audio(names)
@@ -121,8 +123,11 @@ async def run(stage, new):
             assert "1次" in await p.report()
             print("complete", stage)
             return
-        if stage == "delay":
-            evs = await observe(p, "none", 18)
+        if stage in ("delay", "soon"):
+            assert "截止" in await view(p)
+            assert not any(e["type"] == "tip" for e in p.events)
+            assert not await observe(p, "none", 260 if stage == "delay" else 18)
+            evs = await observe(p, "none", 70 if stage == "delay" else 35)
             assert len(evs) == 1 and evs[0].get("source") == "deadline" and "报告" in evs[0]["text"]
         await view(p)
         assert "没有更多" in await p.report()
@@ -133,7 +138,7 @@ async def run(stage, new):
             if stage == "ask":
                 assert any(e["type"] == "say" and "钥匙" in e["text"] for e in p.events[start:])
         await view(p)
-        if stage not in ("ask", "delay"):
+        if stage not in ("ask", "delay", "soon"):
             assert not await observe(p, "lamp", 9)
             if stage == "busy":
                 assert not await observe(p, "keys", 10, True)

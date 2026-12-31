@@ -58,6 +58,24 @@ class TimelineTests(IsolatedAsyncioTestCase):
         ]:
             self.assertIsNone(deadline(text, time.time()), text)
 
+    async def test_time_quote(self):
+        from natural import Natural
+        from timeline import stated_promise
+
+        self.v.session.row = lambda: None
+        decision = dict(kind="承诺", quote="我答应十分钟之内交稿", topic="交稿", id=0)
+        await Natural.commit(self.v, "fact", decision, "我答应10分钟之内交稿。", {})
+        self.assertIn("10分钟", self.t.show())
+        self.assertIn("截止", self.t.show())
+        for text in [
+            "我答应10分钟之内交稿吗？",
+            "我答应10分钟之内让他写报告",
+            "我答应十分钟之内不交报告",
+            "他答应十分钟之内交报告",
+            "假设我答应十分钟之内交报告",
+        ]:
+            self.assertIsNone(stated_promise(text))
+
     def test_specific_requests(self):
         from natural import explicit_observation
 
@@ -122,8 +140,24 @@ class TimelineTests(IsolatedAsyncioTestCase):
         self.v.session.owner = "b" * 64
         self.assertNotIn("钥匙", Timeline(self.v, self.root).show())
 
+    def advance(self, seconds):
+        self.store.db.execute("UPDATE facts SET created=created-?", (seconds,))
+        self.store.db.execute("UPDATE followup SET due=due-?", (seconds,))
+        self.t.last_check = 0
+
+    async def test_short_deadline_waits(self):
+        self.add("我答应十分钟之内交报告")
+        self.t.moment = AsyncMock(return_value=({"speak": False}, set()))
+        self.advance(275)
+        await self.t.due()
+        self.t.moment.assert_not_awaited()
+        self.advance(35)
+        await self.t.due()
+        self.t.moment.assert_awaited_once()
+
     async def test_mismatched_evidence(self):
         self.add("我答应十分钟之内交报告")
+        self.advance(305)
         self.t.moment = AsyncMock(
             return_value=(
                 dict(
@@ -146,6 +180,7 @@ class TimelineTests(IsolatedAsyncioTestCase):
 
     async def test_due_only_when_free(self):
         i = self.add("我答应十分钟之内交报告")
+        self.advance(305)
         self.t.moment = AsyncMock(
             return_value=(
                 dict(
@@ -175,6 +210,7 @@ class TimelineTests(IsolatedAsyncioTestCase):
         self.store.db.execute("UPDATE followup SET due=?", (time.time() - 1,))
         self.assertFalse(self.t.active())
         self.add("我答应十分钟之内交图纸")
+        self.advance(305)
 
         async def interrupt(*args):
             self.v.serial += 1

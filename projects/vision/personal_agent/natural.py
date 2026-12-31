@@ -457,6 +457,10 @@ class Natural(Realtime):
             quote = str(d.get("quote", "")).strip(" ，。！.")
             topic = str(d.get("topic", ""))[:32]
             kind = d.get("kind")
+            if self.timeline and self.timeline.enabled and kind == "承诺" and key == 0:
+                from timeline import stated_promise
+
+                quote = stated_promise(text) or quote
             if (
                 kind not in ("偏好", "事实", "经历", "计划", "承诺", "暂定")
                 or not topic
