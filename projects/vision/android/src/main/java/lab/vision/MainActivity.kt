@@ -26,6 +26,7 @@ import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
     private val pairing by lazy { Pairing(this) }
+    private lateinit var assistant: Assistant
     private lateinit var scroll: ScrollView
     private lateinit var forget: Button
     private lateinit var stopButton: Button
@@ -128,6 +129,8 @@ class MainActivity : Activity() {
             setOnClickListener { active?.stop("已停止 · 可重新选择模式") }
             root.addView(this)
         }
+        assistant = Assistant(this, root)
+        controls.add(assistant.toggle)
         label("预览不收音。回声和对话会上传画面与语音，对话会调用付费模型。请先征得同意，切到后台自动停止。", 13f)
         endpoint = field("网关地址 wss://…").apply { setText(pairing.address ?: getString(R.string.gateway_default)) }
         token = field("网关口令，非模型密钥").apply {
@@ -252,6 +255,7 @@ class MainActivity : Activity() {
     private class Preview(val stamp: Long, val bitmap: Bitmap, val bytes: ByteArray, val stream: Boolean)
 
     private inner class Run(val mode: String) : WebSocketListener() {
+        private val useAgent = mode == "live" && assistant.toggle.isChecked
         private val loop = Handler(Looper.getMainLooper())
         private var feedback: Feedback? = null
         private var startingVoice = false
@@ -288,6 +292,7 @@ class MainActivity : Activity() {
             pendingFrame.set(null)
             runCatching { probe?.cancel() }
             runCatching { ws?.cancel() }
+            if (useAgent) runCatching { assistant.close() }
             voice?.close()
             if (voice != null) {
                 if (Build.VERSION.SDK_INT >= 31 && bluetooth) runCatching { audio.clearCommunicationDevice() }
@@ -318,7 +323,7 @@ class MainActivity : Activity() {
                         return false
                     }
                 }
-                gatewayRequest(base, secret, mode)
+                gatewayRequest(base, secret, mode).let { if (useAgent) assistant.request(it) else it }
             } catch (_: IllegalArgumentException) {
                 stop("检查地址和口令，口令至少 24 字符且不含空格")
                 return false
@@ -584,6 +589,8 @@ class MainActivity : Activity() {
                     "ready" -> {
                         if (ready) return@post
                         ready = true
+                        if (useAgent) assistant.connect({ ws?.send(it) == true },
+                            { voice?.playing() != false }, { voice?.muteForReminder = it })
                         val base = endpoint.text.toString()
                         if (token.text.isNotBlank() && pairingAddress(base) != null) {
                             try {
@@ -606,7 +613,10 @@ class MainActivity : Activity() {
                     "no_key" -> stop("网关未配置模型密钥")
                     "model_error" -> stop("模型拒绝请求，请检查账户和模型权限")
                     "stale" -> stop("画面过期，请检查网络")
-                    else -> if (text.startsWith("frame:")) acknowledged = text.substringAfter(':').toIntOrNull() ?: acknowledged
+                    else -> if (useAgent && text.startsWith("pa:")) {
+                        runCatching { assistant.receive(org.json.JSONObject(text.drop(3))) }
+                            .onFailure { stop("助理协议异常") }
+                    } else if (text.startsWith("frame:")) acknowledged = text.substringAfter(':').toIntOrNull() ?: acknowledged
                 }
             }
         }

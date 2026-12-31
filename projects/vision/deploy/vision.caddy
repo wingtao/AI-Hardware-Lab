@@ -5,6 +5,16 @@ vision.wingtao.com {
 		}
 	}
 
+	@assistant {
+		method GET
+		path /ws/live
+		header Upgrade websocket
+		header Authorization "Bearer *"
+		header X-Vision-PA 1
+	}
+	handle @assistant {
+		reverse_proxy 127.0.0.1:8767
+	}
 	@vision {
 		method GET
 		path /ws/live /ws/echo

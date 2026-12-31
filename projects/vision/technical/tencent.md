@@ -69,6 +69,10 @@ python deploy/tencent_tat.py publish
 
 容器只映射到 127.0.0.1:8766。Caddy 的共享配置为 /etc/caddy/Caddyfile，站点位于 /etc/caddy/sites-enabled/vision.caddy。管理接口使用权限受限的 Unix 套接字。系统提示 dbus 升级需重启，在维护窗口安排重启并复测用户服务和网关，避免打断其他业务。
 
+## 可选助理
+
+0.8 新增同一站点内的可选助理分流。独立运行时、凭据更新和回滚边界见[个人助理部署](personal-agent-hermes.md#部署和回滚)。两项服务都在运行时，轮换百炼或配对配置后还需由 vision 用户重启 vision-pa，让新凭据生效。
+
 ## 切换与验收
 
 东京入口已启用。手机配对见[操作步骤](setup.md#云端版手机配对)。迁移时重新生成了口令，旧服务器口令不可用于东京。以下步骤供复查和后续切换使用。

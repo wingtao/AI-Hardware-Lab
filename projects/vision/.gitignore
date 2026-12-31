@@ -16,3 +16,12 @@ firmware/vision_cam/config.h
 .idea/
 
 firmware/installer/node_modules/
+
+# Local agent state and private integration fixtures
+*.sqlite
+*.sqlite-*
+personal_agent/test-device
+personal_agent/test-receipt
+personal_agent/*.jpg
+personal_agent/*.wav
+personal_agent/*.log

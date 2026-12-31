@@ -1,0 +1,23 @@
+[Unit]
+Description=Vision personal assistant (opt-in)
+After=vision-docker.service
+
+[Service]
+WorkingDirectory=%h/pa/current
+EnvironmentFile=%h/.local/state/vision/gateway.env
+Environment=VISION_PA_STATE=%h/.local/state/vision-pa
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=%h/pa/hermes/.venv/bin/python -u server.py
+UMask=0077
+NoNewPrivileges=true
+LimitCORE=0
+MemoryHigh=300M
+MemoryMax=384M
+CPUQuota=55%
+TasksMax=64
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=8
+
+[Install]
+WantedBy=default.target

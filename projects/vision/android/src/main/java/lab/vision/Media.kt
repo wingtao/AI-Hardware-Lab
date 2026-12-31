@@ -68,6 +68,7 @@ internal class Voice(private val context: android.content.Context) {
     private var aec: AcousticEchoCanceler? = null
     private class Chunk(val epoch: Int, val data: ByteString)
     private val queue = ArrayBlockingQueue<Chunk>(128)
+    @Volatile var muteForReminder = false
     private val gate = AudioGate()
     private var generation = 0
     private var writtenFrames = 0L
@@ -146,6 +147,7 @@ internal class Voice(private val context: android.content.Context) {
                         if (count == 0) Thread.sleep(10) else n += count
                     }
                     if (gate.closed) break
+                    if (muteForReminder) data.fill(0)
                     val value = pcmPeak(data, n)
                     peak.updateAndGet { maxOf(it, value) }
                     if (socket != null) {
