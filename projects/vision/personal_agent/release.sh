@@ -12,10 +12,10 @@ if ss -ntH state established 'sport = :8767' | grep -q .; then
     exit 1
 fi
 curl -fsS http://127.0.0.1:8766/health | grep -q '"up"'
-"$base/hermes/.venv/bin/python" -B -m unittest test_personal_agent test_memory test_voice
+"$base/hermes/.venv/bin/python" -B -m unittest test_personal_agent test_memory test_voice test_acoustic test_minutes
 mkdir -p "$base/releases" "$HOME/.config/systemd/user"
 dir=$(mktemp -d "$base/releases/pa.XXXXXXXX")
-cp perception.py text_model.py natural.py semantic.py memory.py realtime.py server.py bridge.py hermes_api.py mcp_tools.py runtime.py vision-pa.service "$dir"
+cp minutes.py meeting.py acoustic.py perception.py text_model.py natural.py semantic.py memory.py realtime.py server.py bridge.py hermes_api.py mcp_tools.py runtime.py vision-pa.service "$dir"
 cd "$base"
 old=$(readlink -f current || true)
 activate() {

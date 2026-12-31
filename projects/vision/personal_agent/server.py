@@ -116,8 +116,7 @@ class Session:
         row = self.row()
         if self.voice and op not in ("status", "ack", "cancel"):
             if op == "tip_ack":
-                if self.voice.perception.pending and msg.get("event") == self.voice.perception.pending:
-                    self.voice.perception.pending = ""
+                if self.voice.perception.ack(msg.get("event")):
                     log("tip_ack")
                 return
             if op == "playing":
@@ -366,6 +365,7 @@ async def relay(client, upstream, session):
     finally:
         if session.voice:
             session.voice.closed = True
+            session.voice.perception.stop()
             session.stop()
         if session.memory:
             session.memory.stop()
@@ -418,6 +418,16 @@ async def main():
         natural = ws.request.headers.get_all("X-Vision-Voice") == ["1"]
         session = Session(owner, voice_bridge if natural else bridge, runtime, ws.send)
         try:
+            if ws.request.headers.get_all("X-Vision-Notes"):
+                if (
+                    ws.request.headers.get_all("X-Vision-Notes") != ["1"]
+                    or natural
+                    or runtime.text["provider"] != "deepseek"
+                ):
+                    return await ws.close(1008, "Notes unavailable")
+                from meeting import handle
+
+                return await handle(ws, state, owner, runtime, acquire)
             opts = ws.request.headers.get_all("X-Vision-Memory")
             enabled = opts == ["1"]
             session.memory = Memory(Facts(state, owner), runtime, session.emit, enabled)
@@ -439,7 +449,9 @@ async def main():
                         ws.request.headers.get_all("X-Vision-Observe") == ["1"],
                         insight[0] if len(insight) == 1 else "",
                         multimodal,
+                        ws.request.headers.get_all("X-Vision-Acoustic") == ["1"],
                     )
+                    session.voice.notes_offer = ws.request.headers.get_all("X-Vision-Notes-Offer") == ["1"]
                     session.voice.reserve = acquire
                     session.voice.router, session.voice.warmup = acquire()
                     session.voice.perception.start()

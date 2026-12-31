@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run with gateway dependencies installed and JDK/Android SDK configured.
 set -eu
-(cd "$(dirname "$0")/personal_agent" && python3 -B -m unittest test_personal_agent test_memory test_voice)
+(cd "$(dirname "$0")/personal_agent" && python3 -B -m unittest test_personal_agent test_memory test_voice test_acoustic test_minutes)
 cd "$(dirname "$0")/gateway"
 python3 -m unittest -v
 export VISION_TEST_TOKEN="$(python3 -c 'import secrets;print(secrets.token_hex(24))')"

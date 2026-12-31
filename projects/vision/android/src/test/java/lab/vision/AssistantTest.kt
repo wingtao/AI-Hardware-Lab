@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AssistantTest {
+    @Test fun privateFolderAndAudioStates() {
+        assertTrue(validFolder("项目-A_1"))
+        assertFalse(validFolder("../共享"))
+        assertFalse(validFolder(""))
+        assertTrue(wantsMic("control"))
+        assertTrue(wantsMic("active"))
+        listOf("paused","finishing","discarded","saved","ready","list","retry").forEach { assertFalse(wantsMic(it)) }
+    }
+    @Test fun ambientAnalysisRequiresNewOptIn() {
+        assertEquals("0",soundFlag(-1))
+        assertEquals("0",soundFlag(0))
+        assertEquals("0",soundFlag(consentFlags(true,true)))
+        assertEquals("1",soundFlag(consentFlags(false,false,true)))
+        assertEquals("1",soundFlag(consentFlags(false,false,true,true)))
+    }
     @Test fun noImplicitTipsFromPreviousConsent() {
         assertEquals("off",insightMode(consentFlags(true,true)))
         assertEquals("off",insightMode(consentFlags(false,false,false,true)))

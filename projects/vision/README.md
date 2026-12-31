@@ -1,6 +1,8 @@
 # 随身视觉 AI 助手
 
-安卓手机或 ESP32-S3-CAM 提供第一视角，耳机完成对话。首次选择权限，以后点「AI 对话」直接说话。支持视觉委托、跨会话记忆，并可单独授权根据眼前变化和个人计划主动建议。[使用方法](technical/voice.md) · [0.11 验收](progress/voice-0.11.md)
+安卓手机或 ESP32-S3-CAM 提供第一视角，耳机完成对话。首次选择权限，以后点「AI 对话」直接说话。支持视觉委托、跨会话记忆，并可单独授权根据眼前变化和个人计划主动建议。全员同意后，可进入[工作旁听](technical/minutes.md)，自动整理决定、行动项及待确认问题。
+
+[使用方法](technical/voice.md) · [环境声音](technical/acoustic.md) · [0.13 验收](progress/assistant-0.13.md)
 
 [产品需求](requirements/README.md) · [技术架构与选型](technical/README.md) · [项目进度](progress/README.md)
 

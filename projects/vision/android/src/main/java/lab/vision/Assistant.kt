@@ -34,6 +34,8 @@ internal fun insightMode(flags: Int) = when {
     else -> "normal"
 }
 
+internal fun soundFlag(flags: Int) = memoryFlag(flags >= 0 && flags and 9 == 9)
+
 private fun nonce() = UUID.randomUUID().toString().replace("-", "")
 
 internal class Assistant(private val ctx: Activity, root: LinearLayout) {
@@ -62,6 +64,7 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
     private var engine: TextToSpeech? = null
     private var pending = ""
     private var busy: () -> Boolean = { false }
+    private var headset: () -> Boolean = { false }
     private var mute: (Boolean) -> Unit = {}
     private var identity = ""
     private var flags = 0
@@ -72,7 +75,7 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
     }
 
     fun ready(address: String): Boolean {
-        identity = "voice11:" + address.trim().trimEnd('/')
+        identity = "voice13:" + address.trim().trimEnd('/')
         flags = prefs.getInt(identity,-1)
         return flags >= 0
     }
@@ -82,14 +85,14 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
         val choices = booleanArrayOf(known && flags and 2 != 0, known && flags and 4 != 0,
             known && flags and 8 != 0, known && flags and 16 != 0)
         val title = TextView(ctx).apply {
-            text = "对话时语音和画面传至东京，百炼负责实时问答。DeepSeek 处理转写、相关记忆和你授权的关键画面。调用会计费，请先征得在场者同意。\n\n选择会保留，可在设置中撤销。停止采集或离开页面即停止监听。"
+            text = "对话时语音和画面传至东京，百炼实时问答。开主动建议后，百炼还会分析最长 2.4 秒的声音片段。DeepSeek 接收转写、相关记忆、关键画面及声音类别。会计费。无法辨别说话人，请在私人环境使用并征得在场者同意。\n\n说“大家都同意了，开始记录工作讨论”可切换到安静旁听，纪要存入东京私有目录。选择可在设置中撤销。停止采集或离开页面即停止监听。"
             setPadding(48,42,48,18)
         }
         AlertDialog.Builder(ctx).setCustomTitle(title)
             .setMultiChoiceItems(arrayOf("自动记忆 · 个人信息摘录保存在东京，可查看和删除",
                 "按委托观察 · 说出目标后留意五分钟",
-                "主动建议 · 画面变化时结合计划提醒，无需委托，每次对话最多分析 60 次",
-                "节省用量 · 主动分析间隔从至少 8 秒改为 22 秒"),choices) { _,i,on -> choices[i]=on }
+                "主动建议 · 结合环境声、画面和计划提醒。最多 60 次判断，声音分类另计",
+                "节省用量 · 场景采样间隔从 8 秒延长到 22 秒"),choices) { _,i,on -> choices[i]=on }
             .setPositiveButton("启用助理") { _,_ -> save(consentFlags(choices[0],choices[1],choices[2],choices[3])); done() }
             .setNegativeButton("仅普通问答") { _,_ -> save(0); done() }
             .setNeutralButton("返回",null).show()
@@ -131,14 +134,16 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
         val key = "device:" + original.url.host + ":" + original.url.port
         val id = prefs.getString(key,null) ?: nonce().also { check(prefs.edit().putString(key,it).commit()) }
         return original.newBuilder().header("X-Vision-PA","1").header("X-Vision-Device",id)
-            .header("X-Vision-Voice","1")
+            .header("X-Vision-Voice","1").header("X-Vision-Notes-Offer","1")
             .header("X-Vision-Multimodal","1")
             .header("X-Vision-Insight",insightMode(flags))
+            .header("X-Vision-Acoustic",soundFlag(flags))
             .header("X-Vision-Observe",memoryFlag(flags and 4 != 0))
             .header("X-Vision-Memory",memoryFlag(flags and 2 != 0)).build()
     }
 
-    fun connect(sender: (String) -> Boolean, playing: () -> Boolean, silencer: (Boolean) -> Unit) {
+    fun connect(sender: (String) -> Boolean, playing: () -> Boolean, silencer: (Boolean) -> Unit, isolated: () -> Boolean) {
+        headset = isolated
         send = sender
         busy = playing
         mute = silencer
@@ -170,6 +175,7 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
                 if (state=="pending") note.text="还有一条提醒，想听时请说继续。"
                 if (state in listOf("cancelled","expired","paused")) stopAudio()
             }
+            "info" -> note.text = msg.optString("text")
             "memory" -> memories.text = msg.optString("text")
             "consent" -> {
                 val mask = when (msg.optString("feature")) {
@@ -260,7 +266,8 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
                         })
                         check(System.currentTimeMillis() < expiry)
                         if (reminder) check(prefs.edit().putString("receipt","started:$id").commit())
-                        mute(true)
+                        // Tips can be interrupted on isolated headset routes.
+                        mute(!id.startsWith("tip") || !headset())
                         check(tts.speak(text,TextToSpeech.QUEUE_FLUSH,null,id) == TextToSpeech.SUCCESS)
                     }.onFailure { error() }
                 }
@@ -290,6 +297,7 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
         send = null
         busy = { false }
         mute = {}
+        headset = { false }
         task = ""
     }
 }

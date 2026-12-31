@@ -130,6 +130,10 @@ class MainActivity : Activity() {
             setOnClickListener { begin("live") }
             modes["live"]=this
         },-1,dp(64))
+        root.addView(Button(this).apply {
+            text="工作旁听与纪要"
+            setOnClickListener { openMinutes(false) }
+        })
         val buttons = LinearLayout(this)
         advanced.addView(buttons)
         for ((title, mode) in listOf("仅预览" to "", "回声" to "echo")) {
@@ -278,6 +282,15 @@ class MainActivity : Activity() {
         pending = null
         if (results.isNotEmpty() && results.all { it == PackageManager.PERMISSION_GRANTED }) begin(mode)
         else status.text = "缺少采集权限"
+    }
+
+    private fun openMinutes(consent: Boolean) {
+        if (!pairing.matches(endpoint.text.toString())) {
+            status.text="请先检查连接并配对网关"
+            return
+        }
+        active?.stop("已停止对话")
+        startActivity(android.content.Intent(this,MinutesActivity::class.java).putExtra("consent",consent))
     }
 
     override fun onPause() {
@@ -623,7 +636,8 @@ class MainActivity : Activity() {
                         if (ready) return@post
                         ready = true
                         if (useAgent) assistant.connect({ ws?.send(it) == true },
-                            { voice?.playing() != false }, { voice?.muteForReminder = it })
+                            { voice?.playing() != false }, { voice?.muteForReminder = it },
+                            { voice?.route() in setOf("蓝牙耳机","有线耳机") })
                         val base = endpoint.text.toString()
                         if (token.text.isNotBlank() && pairingAddress(base) != null) {
                             try {
@@ -649,7 +663,8 @@ class MainActivity : Activity() {
                     "stale" -> stop("画面过期，请检查网络")
                     else -> if (useAgent && text.startsWith("pa:")) {
                         runCatching { val msg = org.json.JSONObject(text.drop(3))
-                            assistant.receive(msg)
+                            if (msg.optString("type")=="minutes_enter") openMinutes(true)
+                            else assistant.receive(msg)
                             if (msg.optString("type") == "paused") stop("自动记忆已暂停，重新点 AI 对话可继续") }
                             .onFailure { stop("助理协议异常") }
                     } else if (text.startsWith("frame:")) acknowledged = text.substringAfter(':').toIntOrNull() ?: acknowledged

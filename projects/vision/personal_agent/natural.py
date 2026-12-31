@@ -9,6 +9,7 @@ import uuid
 from memory import BLOCK, norm
 from realtime import Realtime
 from semantic import Router, prompt
+from minutes import invitation
 from perception import Perception
 
 TOOLS = [
@@ -35,7 +36,10 @@ TOOLS = [
                         "memory_off",
                     ],
                 },
-                "target": {"type": "string", "description": "用户明确要求留意的目标原词，保留限定"},
+                "target": {
+                    "type": "string",
+                    "description": "用户明确要求留意的目标原词，保留限定",
+                },
             },
             "required": ["action"],
         },
@@ -51,7 +55,7 @@ SENSITIVE = re.compile(
 
 
 class Natural(Realtime):
-    def __init__(self, session, camera, insight="", multimodal=False):
+    def __init__(self, session, camera, insight="", multimodal=False, acoustic=False):
         super().__init__(session.memory)
         self.session = session
         self.camera = camera
@@ -67,10 +71,14 @@ class Natural(Realtime):
         self.closed = False
         self.reserve = None
         self.control_epoch = 0
+        self.notes_offer = False
+        self.switching = False
         self.multimodal = multimodal
-        self.perception = Perception(self, insight if multimodal else "")
+        self.perception = Perception(self, insight if multimodal else "", acoustic)
 
     async def send(self, packet):
+        if self.switching:
+            return
         if packet[:1] == b"A" and self.multimodal:
             self.perception.audio(packet[9:])
         await super().send(packet)
@@ -93,6 +101,8 @@ class Natural(Realtime):
     async def close(self):
         self.closed = True
         self.perception.stop()
+        if self.perception.ear:
+            await asyncio.gather(*self.perception.ear.jobs, return_exceptions=True)
         if self.perception.runner:
             await asyncio.gather(self.perception.runner, return_exceptions=True)
         self.serial += 1
@@ -136,11 +146,14 @@ class Natural(Realtime):
         await asyncio.sleep(3)
         if seq == self.serial and not self.turn and self.allowed is None:
             await self.release(False)
-            await self.say("没听清，能再说一遍吗？")
+            if not self.perception.listening:
+                await self.say("没听清，能再说一遍吗？")
 
     async def event(self, e):
         k = e["type"]
         if k == "input_audio_buffer.speech_started":
+            if self.perception.listening:
+                self.perception.ear.begin()
             self.serial += 1
             if self.timer:
                 self.timer.cancel()
@@ -153,8 +166,13 @@ class Natural(Realtime):
             self.uid = e.get("item_id")
             return await super().event(e)
         if k == "input_audio_buffer.speech_stopped":
+            if self.perception.listening:
+                self.perception.ear.finish()
             self.perception.boundary = int(time.time() * 1000)
             self.timer = asyncio.create_task(self.absent(self.serial))
+        if k == "conversation.item.input_audio_transcription.failed" and self.perception.listening:
+            await self.release(False)
+            return
         if k == "conversation.item.input_audio_transcription.completed":
             uid = e.get("item_id") or e.get("event_id")
             if (
@@ -194,7 +212,11 @@ class Natural(Realtime):
             key, self.proposal = self.proposal, None
             await self.push(
                 "conversation.item.create",
-                item={"type": "function_call_output", "call_id": key, "output": self.answer},
+                item={
+                    "type": "function_call_output",
+                    "call_id": key,
+                    "output": self.answer,
+                },
             )
 
     async def route(self, seq, text):
@@ -202,6 +224,37 @@ class Natural(Realtime):
         s = self.session
         epoch = self.control_epoch
         try:
+            if self.perception.interval and re.search(
+                r"(暂停|先停|别再|关闭|停止|先别|不要).{0,6}(主动建议|主动给建议|主动提示|声音提醒|环境声|听环境|主动提醒)",
+                text,
+            ):
+                await self.release(False)
+                self.answer = "主动建议已关闭。"
+                self.perception.stop()
+                await s.emit("consent", feature="tips", enabled=False)
+                await self.receipt()
+                return await self.say(self.answer)
+            if self.perception.listening:
+                ear = self.perception.ear
+                # Nothing heard by the ambient sampler can become an instruction. VAD is
+                # fallible too: require a separate foreground verdict before using ASR.
+                verdict = await ear.guard if ear.guard else "unavailable"
+                if self.closed or seq != self.serial or epoch != self.control_epoch:
+                    return
+                if verdict != "foreground" or not text.strip():
+                    self.answer = "无操作"
+                    await self.release(verdict == "unavailable" and bool(text.strip()) and not self.proposal)
+                    await self.receipt()
+                    if verdict == "unavailable":
+                        await s.emit("info", text="本轮未确认前景语音，未执行操作。可停止采集。")
+                    return
+            if self.notes_offer and invitation(text):
+                self.switching = True
+                self.perception.stop()
+                s.stop()
+                await self.release(False)
+                await s.emit("minutes_enter")
+                return
             row = s.row()
             state = (row["state"] + " " + str(row["target"])) if row and row["state"] in OPEN else "idle"
             if not text.strip() or len(text) > 800:
@@ -218,6 +271,30 @@ class Natural(Realtime):
             if self.closed or seq != self.serial or epoch != self.control_epoch:
                 return
             op = decision["op"]
+            if (
+                op == "chat"
+                and self.perception.interval
+                and state == "idle"
+                and not self.native
+                and len(text) <= 140
+                and re.match(r"^(我(现在|目前|正|打算|这会儿|计划|今天|马上)|现在我|我准备)", text)
+                and not re.search(r"[？?]|吗|如何|怎么|请|帮我|假如|如果|别人|不想", text)
+            ):
+                # A current project can be mistaken for small talk. Only a second semantic
+                # confirmation can promote it. It cannot grant permission or replace a fact.
+                try:
+                    check = await self.router.infer(
+                        json.dumps(
+                            {"mode": "plan_review", "已有资料": [], "本人自述": text}, ensure_ascii=False
+                        )
+                    )
+                except Exception:
+                    check = {}
+                if self.closed or seq != self.serial or epoch != self.control_epoch:
+                    return
+                if check.get("confirmed") is True and check.get("topic"):
+                    op = "fact"
+                    decision = {"op": op, "topic": check["topic"], "id": 0, "quote": text, "kind": "计划"}
             # Fail closed on explicit native stop/pause decisions. Native calls cannot
             # grant permissions, start sampling, resume sampling or erase facts.
             if self.native in ("memory_off", "camera_off"):
@@ -239,7 +316,12 @@ class Natural(Realtime):
                 "memory_off",
                 "camera_off",
             ):
-                print("voice_decision", op, "native" if self.proposal else "transcript", flush=True)
+                print(
+                    "voice_decision",
+                    op,
+                    "native" if self.proposal else "transcript",
+                    flush=True,
+                )
             self.perception.turn(text, op)
             reply, reset = await self.commit(op, decision, text, rows)
             if seq != self.serial:
@@ -327,9 +409,12 @@ class Natural(Realtime):
             if not active:
                 return "现在没有在留意的目标。"
             return (
-                {"active": "正在留意", "paused": "已暂停留意", "pending": "已发现", "matched": "已发现"}[
-                    row["state"]
-                ]
+                {
+                    "active": "正在留意",
+                    "paused": "已暂停留意",
+                    "pending": "已发现",
+                    "matched": "已发现",
+                }[row["state"]]
                 + row["target"]
                 + "。"
             )
@@ -354,7 +439,10 @@ class Natural(Realtime):
             if active:
                 return "已有观察目标，" + row["target"] + "。请先取消它。"
             row = s.bridge.create(
-                s.owner, uuid.uuid4().hex, target, "text" if d.get("style") == "text" else "voice"
+                s.owner,
+                uuid.uuid4().hex,
+                target,
+                "text" if d.get("style") == "text" else "voice",
             )
         elif not active or row["state"] == "active":
             return "已经在留意了。" if active else "没有可继续的观察。"

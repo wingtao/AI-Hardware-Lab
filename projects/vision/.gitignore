@@ -29,3 +29,4 @@ personal_agent/memory-test-id
 .ruff_cache/
 
 personal_agent/voice-test-id
+personal_agent/notes-test-id
