@@ -14,7 +14,7 @@ ESP32-S3-CAM + OV5640 ─ Wi-Fi JPEG ────┤ 两选一
 
 | 部分 | 选型与理由 |
 | --- | --- |
-| [板端](../firmware/vision_cam/) | Arduino ESP32 3.2.0，VGA JPEG，GET /capture。先兼容卖家示例，减少硬件变量。图传接口没有鉴权，仅限隔离局域网 |
+| [板端](../firmware/vision_cam/) | Arduino ESP32 3.2.0，VGA JPEG，GET /capture。[GOOUUU V1.5](hardware.md) 支持[离线烧录与 USB 配网](setup.md#mac-v15)，其他板型保留手动配置。图传接口没有鉴权，仅限隔离局域网 |
 | [手机](../android/) | Kotlin 原生界面、Camera、AudioRecord、AudioTrack、OkHttp。手机统一取图、收音、播放和处理停止。只输入网关口令 |
 | [网关](../gateway/app.py) | Python 3.11/3.12、FastAPI、WebSocket。每连接独立保存最近一帧，服务端持有供应商密钥。断开即释放会话 |
 | [模型适配](../gateway/providers.py) | 默认北京地域 Qwen3.5 Omni Flash Realtime。选择依据是中文交互、国内接入和官方摄像头示例，准确率、延迟与单位费用仍需对账 |

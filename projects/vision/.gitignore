@@ -8,3 +8,5 @@ __pycache__/
 .env
 firmware/vision_cam/config.h
 .idea/
+
+firmware/installer/node_modules/

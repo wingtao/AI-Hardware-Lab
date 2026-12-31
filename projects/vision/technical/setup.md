@@ -111,6 +111,17 @@ docker run --rm -p 127.0.0.1:8766:8766 --env-file "$HOME/vision.env" vision-gate
 
 ## 3　开发板到货
 
+<a id="mac-v15"></a>
+### Mac 上安装 GOOUUU V1.5 固件
+
+1. 解压 Vision-Camera-V15-Mac.zip，用桌面版 Chrome 打开 Vision-Camera.html。文件内含固件与乐鑫串口库，不需要 Arduino IDE 或云端账号。只接标有 TTL 的 USB-C 数据口，按到货照片方向是左边。请勿带电插拔排线。若镜头上有红色拉片的保护膜，试拍前只揭保护膜。
+2. 点击「检测开发板」，选择刚插入的 USB 串口。若没有串口，先检查 macOS 的配件授权和数据线。若有端口但检测超时，关闭串口工具，按住 BOOT，轻按再松开 RST，松开 BOOT，再检测。只有检测到 ESP32-S3 和 16 MB Flash 且保护状态符合要求才允许继续，板型仍需人工核对。
+3. 建议先「备份 Flash」，确认 16 MB 文件已下载，保留在本机。点击「写入并校验」并确认会覆盖原程序及分区表。写入过程中不可断电。工具不会全片擦除。固件会检查 PSRAM、读取摄像头 PID 和检查首张 JPEG。看到 OV5640 即确认传感器。若状态读取失败，点按 RST，或重新连接后选「已烧录，直接读取状态」。
+4. 在页面输入可信的 2.4 GHz Wi-Fi 名称和密码，点「发送到开发板」。名称 1 至 32 字节，密码 8 至 63 字节。通过 USB 发送，连通后保存在板子未加密的 NVS 中。不要分享密码、串口原始记录或 Flash 备份。更换网络可重新配网，转交前先清除记录。断开串口不会断电。
+5. 用同一局域网的 Android 0.4 打开「使用 ESP32 外接摄像头」，只填页面显示的 IP。先「仅预览」，遮住手机后摄并移动板子，确认画面来自板子。再选「AI 对话」。板子的 HTTP /capture 无鉴权，限可信局域网短时使用，禁止公网映射。用完切断板子电源。
+
+### 其他板型或手工配置
+
 1. 对照实物正反面丝印与卖家资料，核实供电、数据口、PSRAM 类型和 OV5640 的完整 GPIO 表。请勿照搬 XIAO 引脚。用可传数据的 USB 线连接电脑，断电时安装摄像头并检查排线方向。暂不接锂电池。
 2. 卖家若提供能在端口 80 使用 GET /capture 返回 JPEG 的例程，先烧录它，设置 VGA 640×480，直接到第 4 步。
 3. 使用本项目固件时，在 Arduino IDE 安装 Espressif esp32 3.2.0。打开 firmware/vision_cam/vision_cam.ino，将同目录 config.example.h 复制为 config.h。按板卡资料替换所有 -99，D0 至 D7 对应 Y2 至 Y9。仅未接的 PWDN 和 RESET 可填 -1。填写私有 2.4 GHz Wi-Fi 名称和口令。选择厂商要求的板型和串口。仅在确认 N16R8 且为 OPI PSRAM 时参考 ESP32S3 Dev Module、16MB Flash、OPI PSRAM。原生 USB 口使用串口日志时注意 USB CDC On Boot。缺少配置时固件会停止初始化。禁止分享 config.h 和含 Wi-Fi 口令的烧录镜像。
@@ -129,3 +140,16 @@ docker run --rm -p 127.0.0.1:8766:8766 --env-file "$HOME/vision.env" vision-gate
 - 在项目 vision 目录，激活上述 Python 环境后运行 `./check.sh`。需本机 8766 空闲。脚本跑 Python 用例，启动临时网关，运行 Kotlin 协议和回声桥接测试并打包。单独运行 Gradle 单测时，未设置测试口令会跳过跨进程用例。测试使用合成字节及模拟模型，不检验真实摄像头、声学或 AI 效果。
 - Arduino CLI 参考编译命令为 `arduino-cli compile -b esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M firmware/vision_cam`。只能说明该目标可编译。
 - /ws/echo 和 /ws/live 使用 Bearer 认证。上行二进制包括一字节 A 或 J、8 字节大端单调毫秒时间戳、24 kHz 16 位单声道小端 PCM 或 JPEG。下行二进制为同格式 PCM，文本为状态。网关等待 session.updated 后才通知 App 上传媒体。图片大小上限 512 KiB，宽高不超过 1280。每次会话最多 35 分钟。
+
+
+### 重建 V1.5 离线烧录页
+
+在产品目录执行，使用 Arduino ESP32 3.2.0、Node.js 22 以上。仅专用构建使用串口配网，忽略 config.h。构建工具从合并镜像核对启动程序、分区表、OTA 初始数据和应用的偏移，只打包这四段。
+
+```bash
+arduino-cli compile -b esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,CDCOnBoot=default,PartitionScheme=huge_app --build-property compiler.cpp.extra_flags=-DVISION_GOOUUU_V15=1 --output-dir "$PWD/build/v15" firmware/vision_cam
+cd firmware/installer
+npm ci
+node --test test.mjs
+node build.mjs ../../build/v15 ../../build/Vision-Camera.html
+```

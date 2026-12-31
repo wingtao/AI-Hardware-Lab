@@ -1,0 +1,7 @@
+{
+  "name": "vision-camera-installer",
+  "private": true,
+  "type": "module",
+  "dependencies": { "@espressif/esptool-js": "0.8.3" },
+  "devDependencies": { "esbuild": "0.28.2" }
+}
