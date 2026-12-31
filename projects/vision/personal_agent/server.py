@@ -1,4 +1,4 @@
-"""Opt-in localhost sidecar. Binary media always goes to the unmodified gateway."""
+"""Opt-in localhost sidecar. Only opted-in memory sessions enable Qwen transcription."""
 import asyncio
 import hashlib
 import hmac
@@ -14,6 +14,8 @@ from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
 from bridge import Bridge
+from memory import Memory, Facts, BLOCK
+from realtime import Realtime
 from runtime import Runtime
 
 
@@ -24,6 +26,8 @@ def log(code):
 class Session:
     def __init__(self, owner, bridge, runtime, send):
         self.owner, self.bridge, self.runtime, self.send = owner, bridge, runtime, send
+        self.memory = None
+        self.chat = None
         self.worker = None
         self.latest = None
         self.last_stamp = -1
@@ -53,6 +57,11 @@ class Session:
 
     async def close(self):
         self.stop()
+        if self.chat:
+            self.chat.cancel()
+            await asyncio.gather(self.chat, return_exceptions=True)
+        if self.memory:
+            await self.memory.close()
         row = self.row()
         if row:
             self.bridge.change(self.owner, row["id"], "pause")
@@ -106,12 +115,44 @@ class Session:
             if row and self.bridge.change(self.owner, msg.get('task'), 'ack', msg.get('event')):
                 log('audio_ack')
             return await self.status()
+        if self.memory and op == "command":
+            text = msg["text"].strip()
+            if text.startswith("问助理"):
+                query = text[3:].strip(" ：:")
+                if not query or BLOCK.search(query) or len(query)>180:
+                    return await self.memory.info("请用简短且不含敏感信息的文字询问")
+                if self.chat and not self.chat.done():
+                    return await self.memory.info("请等助理回答后再试")
+                self.chat = asyncio.create_task(self.ask(query))
+                return
+            if "提醒" not in text or text.startswith(("记住","查询记忆","更正","忘记")):
+                return await self.memory.submit(text, "文字")
+        if self.memory and op == "pause":
+            return await self.memory.submit("暂停记忆", "文字")
         if self.worker and not self.worker.done():
             return await self.emit("info", text="助理正在工作，请先取消或等待完成")
         if time.monotonic() - self.last_action < 1:
             return await self.emit("info", text="请稍后重试")
         self.last_action = time.monotonic()
         self.worker = asyncio.create_task(self.handle(msg))
+
+    async def ask(self, query):
+        memory = self.memory
+        revision = memory.revision
+        facts = memory.store.context(query) if memory.enabled else []
+        try:
+            answer = await self.runtime.turn(self.owner, "ask", command=query, context=facts)
+            if revision == memory.revision:
+                await memory.info(answer)
+            if memory.enabled and revision == memory.revision and not query.startswith(("忘记","暂停","关闭","更正","查询")):
+                await memory.submit(query, "助理")
+        except Exception:
+            await memory.info("助理回答失败，请稍后重试")
+
+    async def agent(self, op, **fields):
+        if self.memory and self.memory.enabled:
+            fields["context"] = self.memory.store.context("宠物猫狗提醒" + fields.get("animal",""))
+        return await self.runtime.turn(self.owner, op, **fields)
 
     async def handle(self, msg):
         try:
@@ -138,16 +179,6 @@ class Session:
                     return await self.emit("info", text="未听清宠物提醒任务，请重试或输入文字")
             else:
                 command = msg["text"].strip()
-            if command in ("查询偏好", "忘记偏好", "记住我喜欢猫", "记住我喜欢狗"):
-                if command.startswith("记住"):
-                    await self.runtime.turn(self.owner, "remember", fact=command[2:])
-                    text = "已保存偏好"
-                elif command == "忘记偏好":
-                    await self.runtime.turn(self.owner, "forget")
-                    text = "已清除偏好"
-                else:
-                    text = await self.runtime.turn(self.owner, "recall")
-                return await self.emit("info", text=text)
             if row and row["state"] in ("active","paused","matched","pending"):
                 return await self.status()
             if not re.fullmatch(r"[\u4e00-\u9fff，。！、 ]{4,64}", command) or not (
@@ -158,7 +189,7 @@ class Session:
             if not re.fullmatch('[0-9a-f]{32}', request):
                 raise ValueError("request")
             await self.emit("info", text="Hermes 正在确认任务")
-            if await self.runtime.turn(self.owner, "start", command=command) != "watch":
+            if await self.agent("start", command=command) != "watch":
                 return await self.emit("info", text="助理未接受任务")
             row = self.bridge.create(self.owner, request)
             log('watch_mcp')
@@ -182,7 +213,7 @@ class Session:
             if row['state'] == 'matched':
                 await self.emit("info", text="已识别到宠物，Hermes 正在生成提醒")
                 animal = {'DOG':'狗','CAT':'猫'}[row["animal"]]
-                text = await self.runtime.turn(self.owner, 'match', animal=animal)
+                text = await self.agent('match', animal=animal)
                 if not text:
                     raise ValueError('no proposal')
                 if self.bridge.change(self.owner, task, 'remind', text):
@@ -250,10 +281,13 @@ async def relay(client, upstream, session):
     try:
         await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     finally:
+        if session.memory:
+            session.memory.stop()
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        await session.close()
+        if isinstance(upstream, Realtime) and upstream.socket:
+            await upstream.socket.close()
 
 
 async def main():
@@ -275,14 +309,31 @@ async def main():
         if not owner or active:
             return await ws.close(1013, "Busy")
         active.add(owner)
+        session = Session(owner, bridge, runtime, ws.send)
         try:
-            async with connect("ws://127.0.0.1:8766/ws/live", proxy=None, compression=None,
-                               additional_headers={"Authorization":"Bearer " + token}) as up:
-                await relay(ws, up, Session(owner, bridge, runtime, ws.send))
+            opts = ws.request.headers.get_all("X-Vision-Memory")
+            enabled = opts == ["1"]
+            session.memory = Memory(Facts(state,owner), runtime, session.emit, enabled)
+            if not opts:
+                async def legacy(text):
+                    await session.emit("info", text=text)
+                session.memory.info = legacy
+            async with asyncio.timeout(2100):
+                if enabled:
+                    up = Realtime(session.memory)
+                    session.memory.refresh = up.refresh
+                    await relay(ws, up, session)
+                else:
+                    async with connect("ws://127.0.0.1:8766/ws/live", proxy=None, compression=None,
+                                       additional_headers={"Authorization":"Bearer " + token}) as up:
+                        await relay(ws, up, session)
         except (OSError, ConnectionClosed, TimeoutError):
             log('socket_closed')
         finally:
-            active.discard(owner)
+            try:
+                await session.close()
+            finally:
+                active.discard(owner)
 
     async with serve(handler, "127.0.0.1", 8767, process_request=gate, compression=None,
                      max_size=524297, max_queue=8, server_header=None):

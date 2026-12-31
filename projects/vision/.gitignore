@@ -25,3 +25,5 @@ personal_agent/test-receipt
 personal_agent/*.jpg
 personal_agent/*.wav
 personal_agent/*.log
+personal_agent/memory-test-id
+.ruff_cache/

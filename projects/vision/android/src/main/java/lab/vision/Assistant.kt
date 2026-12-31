@@ -22,6 +22,8 @@ internal fun delivery(event: String, receipt: String?): Delivery = when (receipt
     else -> Delivery.START
 }
 
+internal fun memoryFlag(consent: Boolean) = if (consent) "1" else "0"
+
 private fun nonce() = UUID.randomUUID().toString().replace("-", "")
 
 internal class Assistant(private val ctx: Activity, root: LinearLayout) {
@@ -35,6 +37,17 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
         orientation = LinearLayout.VERTICAL
         visibility = View.GONE
         root.addView(this)
+    }
+    val memory = Switch(ctx).apply {
+        text = "本次对话使用自动记忆"
+        isSaveEnabled = false
+        panel.addView(this)
+    }
+    private val memories = TextView(ctx).apply {
+        textSize = 14f
+        setTextColor(0xff15564b.toInt())
+        isSaveEnabled = false
+        panel.addView(this)
     }
     private val note = TextView(ctx).apply {
         textSize = 15f
@@ -62,6 +75,7 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
     init {
         note.text = hint
         toggle.setOnCheckedChangeListener { _, enabled ->
+            if (!enabled) memory.isChecked = false
             panel.visibility = if (enabled) View.VISIBLE else View.GONE
         }
         for ((name, op) in listOf("说任务" to "listen", "提交" to "command", "查询" to "status", "恢复" to "resume", "取消" to "cancel")) {
@@ -89,7 +103,15 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
             row.addView(button, LinearLayout.LayoutParams(0,-2,1f))
         }
         panel.addView(TextView(ctx).apply {
-            text = "也可提交「记住我喜欢猫」「记住我喜欢狗」「查询偏好」「忘记偏好」。偏好保存在服务器。"
+            text = "开启后，百炼从对话转写和输入中提炼个人信息，按本机身份保存在东京，供后续对话参考。可能有误，调用会计费。停止采集即关闭。\n" +
+                "提交「查询记忆」「更正 #2 我喜欢茶」「忘记 #2」「忘记全部记忆」。关闭时仍可手动提交「记住我喜欢茶」。开启后可输入「问助理 我喜欢什么饮料？」"
+        })
+        panel.addView(Button(ctx).apply {
+            text = "查看已保存的记忆"
+            setOnClickListener {
+                if (send == null) memories.text = "请先连接 AI 对话"
+                else transmit("command") { put("text", "查询记忆") }
+            }
         })
     }
 
@@ -97,7 +119,8 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
         require(original.url.isHttps)
         val key = "device:" + original.url.host + ":" + original.url.port
         val id = prefs.getString(key,null) ?: nonce().also { check(prefs.edit().putString(key,it).commit()) }
-        return original.newBuilder().header("X-Vision-PA","1").header("X-Vision-Device",id).build()
+        return original.newBuilder().header("X-Vision-PA","1").header("X-Vision-Device",id)
+            .header("X-Vision-Memory", memoryFlag(memory.isChecked)).build()
     }
 
     fun connect(sender: (String) -> Boolean, playing: () -> Boolean, silencer: (Boolean) -> Unit) {
@@ -135,6 +158,8 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
                 }
                 if (state in listOf("cancelled","expired","delivered")) stopAudio()
             }
+            "memory" -> memories.text = msg.optString("text")
+            "paused" -> memory.isChecked = false
             "info" -> note.text = msg.optString("text")
             "reminder" -> if (msg.optString("task") == task && id.matches(Regex("[0-9a-f]{32}"))) {
                 val text = msg.optString("text").take(36)
@@ -209,6 +234,9 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
     }
 
     fun close() {
+        memory.isChecked = false
+        memories.text = ""
+        command.setText("当看到宠物后提醒我")
         stopAudio()
         send = null
         busy = { false }

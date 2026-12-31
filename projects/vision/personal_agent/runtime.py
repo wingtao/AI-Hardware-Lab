@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import tempfile
 import sys
 import urllib.request
 
@@ -54,10 +55,14 @@ class Runtime:
         if not re.fullmatch('[a-f0-9]{64}', owner):
             raise ValueError("owner")
         job = dict(op=op, **fields)
-        if op in ('start', 'match'):
-            job.update(key=self.key, url=self.url)
-        home = self.state / owner
-        home.mkdir(mode=0o700, exist_ok=True)
+        if op not in ('start', 'match', 'ask'):
+            raise ValueError("operation")
+        # An isolated per-turn Hermes home. SQLite is the sole durable 0.9 store.
+        with tempfile.TemporaryDirectory(prefix='vision-turn-', dir='/dev/shm') as folder:
+            return await self._call(Path(folder), job)
+
+    async def _call(self, home, job):
+        job.update(key=self.key, url=self.url)
         env = {"HOME":str(home), "HERMES_HOME":str(home), "PATH":"/usr/bin:/bin",
                "LANG":"C.UTF-8", "PYTHONDONTWRITEBYTECODE":"1", "HERMES_QUIET":"1"}
         async with self.serial:

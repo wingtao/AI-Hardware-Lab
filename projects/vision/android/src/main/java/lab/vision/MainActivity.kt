@@ -131,6 +131,7 @@ class MainActivity : Activity() {
         }
         assistant = Assistant(this, root)
         controls.add(assistant.toggle)
+        controls.add(assistant.memory)
         label("预览不收音。回声和对话会上传画面与语音，对话会调用付费模型。请先征得同意，切到后台自动停止。", 13f)
         endpoint = field("网关地址 wss://…").apply { setText(pairing.address ?: getString(R.string.gateway_default)) }
         token = field("网关口令，非模型密钥").apply {
@@ -614,7 +615,9 @@ class MainActivity : Activity() {
                     "model_error" -> stop("模型拒绝请求，请检查账户和模型权限")
                     "stale" -> stop("画面过期，请检查网络")
                     else -> if (useAgent && text.startsWith("pa:")) {
-                        runCatching { assistant.receive(org.json.JSONObject(text.drop(3))) }
+                        runCatching { val msg = org.json.JSONObject(text.drop(3))
+                            assistant.receive(msg)
+                            if (msg.optString("type") == "paused") stop("自动记忆已暂停，重新点 AI 对话可继续") }
                             .onFailure { stop("助理协议异常") }
                     } else if (text.startsWith("frame:")) acknowledged = text.substringAfter(':').toIntOrNull() ?: acknowledged
                 }
