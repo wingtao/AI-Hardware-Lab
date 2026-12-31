@@ -3,6 +3,7 @@ package lab.vision
 
 import android.Manifest.permission.*
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.pm.PackageManager
 import android.graphics.*
 import android.hardware.Camera
@@ -34,6 +35,9 @@ class MainActivity : Activity() {
     private lateinit var source: Switch
     private lateinit var ip: EditText
     private lateinit var compatible: Switch
+    private lateinit var recentButton: Button
+    private val cameraPrefs by lazy { getSharedPreferences("cameras", MODE_PRIVATE) }
+    private lateinit var history: CameraHistory
     private lateinit var endpoint: EditText
     private lateinit var token: EditText
     private lateinit var image: ImageView
@@ -66,8 +70,27 @@ class MainActivity : Activity() {
         source = Switch(this).apply {
             text = "使用 ESP32 外接摄像头"; controls.add(this); root.addView(this)
         }
-        ip = field("开发板 IP，例如 192.168.1.25")
-        ip.visibility = View.GONE
+        history = CameraHistory.restore(cameraPrefs.getBoolean("external", false),
+            cameraPrefs.getString("recent", null).orEmpty())
+        val addressRow = LinearLayout(this).apply {
+            visibility = View.GONE
+            root.addView(this)
+        }
+        ip = EditText(this).apply {
+            hint = "开发板 IP，例如 192.168.1.25"
+            setSingleLine()
+            setSelectAllOnFocus(true)
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            controls.add(this)
+            addressRow.addView(this, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        recentButton = Button(this).apply {
+            text = "最近 IP"
+            visibility = if (history.recent.isEmpty()) View.GONE else View.VISIBLE
+            setOnClickListener { showRecentBoards() }
+            controls.add(this)
+            addressRow.addView(this)
+        }
         compatible = Switch(this).apply {
             text = "热点兼容模式 · 单帧约 3 帧/秒"
             visibility = View.GONE
@@ -75,9 +98,11 @@ class MainActivity : Activity() {
             root.addView(this)
         }
         source.setOnCheckedChangeListener { _, on ->
-            ip.visibility = if (on) View.VISIBLE else View.GONE
-            compatible.visibility = ip.visibility
+            addressRow.visibility = if (on) View.VISIBLE else View.GONE
+            compatible.visibility = addressRow.visibility
         }
+        history.recent.firstOrNull()?.let(::selectBoard)
+        source.isChecked = history.external
         texture = TextureView(this)
         image = ImageView(this)
         root.addView(FrameLayout(this).apply {
@@ -138,6 +163,37 @@ class MainActivity : Activity() {
                 status.text = if (pairing.matches(s.toString())) "已配对 · 可直接点「AI 对话」" else "地址已变更，请输入对应网关口令"
             }
         })
+    }
+
+    private fun selectBoard(setting: BoardSetting) {
+        ip.setText(setting.ip)
+        compatible.isChecked = setting.compatible
+    }
+
+    private fun showRecentBoards() {
+        val saved = history.recent
+        val labels = saved.map { if (it.compatible) "${it.ip} · 热点兼容" else it.ip }
+        AlertDialog.Builder(this)
+            .setTitle("最近使用的开发板 IP")
+            .setItems(labels.toTypedArray()) { _, index -> selectBoard(saved[index]) }
+            .setNeutralButton("清除记录") { _, _ ->
+                saveHistory(CameraHistory())
+                ip.text.clear()
+                compatible.isChecked = false
+                status.text = "开发板 IP 已清除 · 网关配对不变"
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun saveHistory(next: CameraHistory) {
+        if (next == history) return
+        history = next
+        val editor = cameraPrefs.edit()
+        if (next.recent.isEmpty()) editor.clear()
+        else editor.putBoolean("external", next.external).putString("recent", next.encodeRecent())
+        editor.apply()
+        recentButton.visibility = if (next.recent.isEmpty()) View.GONE else View.VISIBLE
     }
 
     private fun updateHint() {
@@ -201,6 +257,7 @@ class MainActivity : Activity() {
         private var startingVoice = false
         private var acknowledged = 0
         private var board: Board? = null
+        private var selectedBoard: BoardSetting? = null
         private val pendingFrame = AtomicReference<Preview?>()
         private val rate = PreviewRate()
         private val upload = ImagePacer()
@@ -315,7 +372,10 @@ class MainActivity : Activity() {
             val external = source.isChecked
             texture.alpha = if (external) 0f else 1f
             if (external) {
-                val cam = Board(ip.text.toString().trim(), compatible = compatible.isChecked)
+                val selected = try { BoardSetting(ip.text.toString().trim(), compatible.isChecked) }
+                catch (_: IllegalArgumentException) { return stop("请输入开发板的局域网 IP，只填数字和点") }
+                selectedBoard = selected
+                val cam = Board(selected.ip, compatible = selected.compatible)
                 board = cam
                 poll(cam)
             } else {
@@ -422,12 +482,18 @@ class MainActivity : Activity() {
             last = if (board != null && mode.isEmpty()) SystemClock.elapsedRealtime() else stamp
             frames++
             if (feedback?.finishedCapture == true) return
+            // Only a fresh decoded frame can promote an address, never typing or a failed request.
+            if (frames == 1) saveHistory(history.afterFrame(selectedBoard))
             val socket = ws
             if (mode == "local") {
                 prepareVoice(null)
             } else if (mode.isEmpty()) {
                 if (frames == 1 || retrying) {
-                    status.text = if (retrying) "画面已恢复 · 未收音" else "本地预览 · 未收音"
+                    status.text = when {
+                        retrying -> "画面已恢复 · 未收音"
+                        board != null -> "本地预览 · IP 已记住 · 未收音"
+                        else -> "本地预览 · 未收音"
+                    }
                     retrying = false
                 }
             } else if (socket != null && ready && upload.allow(SystemClock.elapsedRealtime(), socket.queueSize())) {

@@ -1,20 +1,22 @@
 # 随身视觉 AI 助手 · 进度
 
-**当前阶段：原网络外接预览约 9 帧/秒。实物自检确认 OV5640，开发板已连上安卓热点，浏览器可连续取图，App 仅短暂出现画面便中断。0.6 兼容模式待真机对照。** [需求](../requirements/README.md) · [联调手册](../technical/setup.md) · [十轮换卡验收表](acceptance.csv)
+**当前阶段：原网络外接预览约 9 帧/秒。实物自检确认 OV5640，开发板已连上安卓热点，浏览器可连续取图，App 仅短暂出现画面便中断。0.7 已加入 IP 记忆，待真机验证重开和兼容模式。** [需求](../requirements/README.md) · [联调手册](../technical/setup.md) · [十轮换卡验收表](acceptance.csv)
 
 | 模块 | 有证据的进展 | 还缺什么 |
 | --- | --- | --- |
 | ESP32-S3-CAM + OV5640 | 实物丝印 V1.5，卖家标注 N16R8。自检确认 OV5640、内存和 JPEG 正常，[连续流固件](../technical/setup.md#mac-v15)已编译 | 热点下持续预览、断流处理和图像质量 |
-| Android | 0.6 新增热点兼容模式、仅预览超时重试和失败提示 | 重开免输、反复停止、回声和耳机路由仍待逐项确认 |
+| Android | 0.7 记住成功出图的地址与模式，可切换和清除最近 IP，保留热点兼容和预览重试 | 重开免输、反复停止、回声和耳机路由仍待逐项确认 |
 | 网关 | 本地 Kotlin 客户端与 Python 网关回声联调通过。北京专属业务空间已接通。Qwen 对蓝色测试图正确回答并返回语音 | 真实语音打断、图像与提问同步、首音延迟和账单 |
 | 服务器 | 东京轻量实例已完成隔离部署、[TAT 发布](../technical/tencent.md)、DNS 切换和 TLS 验证，合成媒体已通过 WSS | 首音延迟与重启恢复 |
 | 产品体验 | 有验收标准和空表 | 换卡 10 轮，连续运行 30 分钟。锁屏、主动观察、长期记忆和外壳推迟 |
 
 ## 下一步
 
-按[安卓热点联调步骤](../technical/setup.md#android-hotspot)，先对照 0.6 兼容模式与普通模式各 30 秒，再验证热点问答和充电宝供电重启。
+按[安卓热点联调步骤](../technical/setup.md#android-hotspot)，先确认 0.7 重开后 IP、摄像头和兼容开关恢复，再对照兼容模式与普通模式各 30 秒，再验证热点问答和充电宝供电重启。
 
 ## 记录
+
+- 2026-12-31 · 反馈重开 App 要反复填写 IP。Android 0.7 仅在首帧成功后记住来源、最近三个局域网 IP 和各自的热点兼容设置，可手动选择或清除。新分配的 IP 仍需输入一次。运行 `python3 -m unittest -v` 和 `gradle --offline -PvisionCloud=true testDebugUnitTest assembleDebug --rerun-tasks`，10 项 Python 和 30 项 Kotlin 测试通过，覆盖恢复、去重、切换手机后摄和非法记录。apksigner 验证 APK 与 0.5、0.6 签名一致。尚未在真机验证退出重开、记录清除和热点连续预览。
 
 - 2026-12-31 · 实物反馈已连上安卓热点，App 仅预览短暂出现画面后停止，同机浏览器刷新 /capture 三次均有新图。尚不能确定中断原因。Android 0.6 新增可选低频单帧模式，外接仅预览断图时清除旧图并重试，约 8 秒仍无新画面才停止，收音模式仍为 3 秒。运行 `python3 -m unittest -v` 和 `gradle --offline -PvisionCloud=true testDebugUnitTest assembleDebug --rerun-tasks`，10 项 Python 和 26 项 Kotlin 测试通过，含本机网关回声、模拟板首图后多次 503 恢复、连续流停滞回退、取消重试及兼容模式。用 apksigner 核对 APK 与 0.5 签名相同，aapt2 确认默认网关。待真机验证稳定性。
 
