@@ -1,6 +1,7 @@
 package lab.vision
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.media.AudioAttributes
 import android.os.Handler
@@ -24,95 +25,105 @@ internal fun delivery(event: String, receipt: String?): Delivery = when (receipt
 
 internal fun memoryFlag(consent: Boolean) = if (consent) "1" else "0"
 
+internal fun consentFlags(memory: Boolean, observe: Boolean, tips: Boolean = false, low: Boolean = false) =
+    1 + (if(memory) 2 else 0) + (if(observe) 4 else 0) + (if(tips) 8 else 0) + (if(low) 16 else 0)
+
+internal fun insightMode(flags: Int) = when {
+    flags and 8 == 0 -> "off"
+    flags and 16 != 0 -> "low"
+    else -> "normal"
+}
+
 private fun nonce() = UUID.randomUUID().toString().replace("-", "")
 
 internal class Assistant(private val ctx: Activity, root: LinearLayout) {
     private val prefs = ctx.getSharedPreferences("vision_pa", Context.MODE_PRIVATE)
     private val loop = Handler(Looper.getMainLooper())
-    val toggle = Switch(ctx).apply {
-        text = "个人助理 · 实验版"
-        root.addView(this)
-    }
-    private val panel = LinearLayout(ctx).apply {
-        orientation = LinearLayout.VERTICAL
-        visibility = View.GONE
-        root.addView(this)
-    }
-    val memory = Switch(ctx).apply {
-        text = "本次对话使用自动记忆"
-        isSaveEnabled = false
-        panel.addView(this)
-    }
-    private val memories = TextView(ctx).apply {
-        textSize = 14f
-        setTextColor(0xff15564b.toInt())
-        isSaveEnabled = false
-        panel.addView(this)
+    private val playback = Handler(Looper.getMainLooper())
+    private val heartbeat = object : Runnable {
+        override fun run() {
+            if (send == null) return
+            if (pending.isNotEmpty() || runCatching { busy() }.getOrDefault(false)) transmit("playing")
+            playback.postDelayed(this, 600)
+        }
     }
     private val note = TextView(ctx).apply {
-        textSize = 15f
+        textSize = 16f
         setTextColor(0xff15564b.toInt())
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        panel.addView(this)
-    }
-    private val command = EditText(ctx).apply {
-        setSingleLine()
-        setText("当看到宠物后提醒我")
-        setSelectAllOnFocus(true)
         isSaveEnabled = false
-        panel.addView(this)
+        root.addView(this)
     }
-    private val row = LinearLayout(ctx).apply { panel.addView(this) }
+    private val memories = TextView(ctx).apply { isSaveEnabled = false }
+    private val debug = TextView(ctx)
+    private var offset = 0
     private var send: ((String) -> Boolean)? = null
     private var task = ""
-    private var state = ""
     private var engine: TextToSpeech? = null
     private var pending = ""
     private var busy: () -> Boolean = { false }
     private var mute: (Boolean) -> Unit = {}
-    private val hint = "先点 AI 对话，连接后提交或点说任务收音 4 秒。观察猫狗最多 5 分钟，调用付费视觉模型。"
+    private var identity = ""
+    private var flags = 0
+    val enabled get() = flags and 1 != 0
+    private fun save(value: Int) {
+        prefs.edit().putInt(identity,value).apply()
+        flags = value
+    }
 
-    init {
-        note.text = hint
-        toggle.setOnCheckedChangeListener { _, enabled ->
-            if (!enabled) memory.isChecked = false
-            panel.visibility = if (enabled) View.VISIBLE else View.GONE
+    fun ready(address: String): Boolean {
+        identity = "voice11:" + address.trim().trimEnd('/')
+        flags = prefs.getInt(identity,-1)
+        return flags >= 0
+    }
+
+    fun permissions(address: String, done: () -> Unit) {
+        val known = ready(address)
+        val choices = booleanArrayOf(known && flags and 2 != 0, known && flags and 4 != 0,
+            known && flags and 8 != 0, known && flags and 16 != 0)
+        val title = TextView(ctx).apply {
+            text = "对话时语音和画面传至东京，百炼负责实时问答。DeepSeek 处理转写、相关记忆和你授权的关键画面。调用会计费，请先征得在场者同意。\n\n选择会保留，可在设置中撤销。停止采集或离开页面即停止监听。"
+            setPadding(48,42,48,18)
         }
-        for ((name, op) in listOf("说任务" to "listen", "提交" to "command", "查询" to "status", "恢复" to "resume", "取消" to "cancel")) {
-            val button = Button(ctx).apply {
-                text = name
-                minWidth = 0
-                setPadding(0,0,0,0)
-                setOnClickListener {
-                    if (send == null) { note.text = hint; return@setOnClickListener }
-                    if (op == "cancel") stopAudio()
-                    if (op == "listen" && (pending.isNotEmpty() || runCatching { busy() }.getOrDefault(true))) {
-                        note.text = "等语音就绪且回答结束后再说任务"
-                        return@setOnClickListener
-                    }
-                    if (op == "resume" && state !in listOf("paused","matched","pending")) {
-                        note.text = "请先查询可恢复的任务"
-                        return@setOnClickListener
-                    }
-                    transmit(op) {
-                        if (op == "command") put("text",command.text.toString())
-                        if (op == "command" || op == "listen") put("request",nonce())
-                    }
-                }
-            }
-            row.addView(button, LinearLayout.LayoutParams(0,-2,1f))
+        AlertDialog.Builder(ctx).setCustomTitle(title)
+            .setMultiChoiceItems(arrayOf("自动记忆 · 个人信息摘录保存在东京，可查看和删除",
+                "按委托观察 · 说出目标后留意五分钟",
+                "主动建议 · 画面变化时结合计划提醒，无需委托，每次对话最多分析 60 次",
+                "节省用量 · 主动分析间隔从至少 8 秒改为 22 秒"),choices) { _,i,on -> choices[i]=on }
+            .setPositiveButton("启用助理") { _,_ -> save(consentFlags(choices[0],choices[1],choices[2],choices[3])); done() }
+            .setNegativeButton("仅普通问答") { _,_ -> save(0); done() }
+            .setNeutralButton("返回",null).show()
+    }
+
+    fun settings(panel: LinearLayout, address: () -> String, stop: () -> Unit) {
+        fun action(title: String, run: () -> Unit) {
+            panel.addView(Button(ctx).apply { text=title; setOnClickListener { run() } })
         }
-        panel.addView(TextView(ctx).apply {
-            text = "开启后，百炼从对话转写和输入中提炼个人信息，按本机身份保存在东京，供后续对话参考。可能有误，调用会计费。停止采集即关闭。\n" +
-                "提交「查询记忆」「更正 #2 我喜欢茶」「忘记 #2」「忘记全部记忆」。关闭时仍可手动提交「记住我喜欢茶」。开启后可输入「问助理 我喜欢什么饮料？」"
-        })
-        panel.addView(Button(ctx).apply {
-            text = "查看已保存的记忆"
-            setOnClickListener {
-                if (send == null) memories.text = "请先连接 AI 对话"
-                else transmit("command") { put("text", "查询记忆") }
+        action("助理权限与隐私") {
+            stop()
+            permissions(address()) { note.text="授权已更新，下次对话生效" }
+        }
+        fun list() {
+            if (send==null) { memories.text="请在已开启助理的 AI 对话中查看"; return }
+            transmit("list") { put("offset",offset) }
+        }
+        action("查看记忆") { offset=0; list() }
+        panel.addView(memories)
+        action("下一页") { offset+=12; list() }
+        action("删除记忆") {
+            val input=EditText(ctx).apply {
+                hint="输入编号，或输入「全部」"
+                isSaveEnabled=false
             }
-        })
+            AlertDialog.Builder(ctx).setTitle("永久删除本机身份的记录").setView(input)
+                .setPositiveButton("确认删除") { _,_ ->
+                    val id=input.text.toString().trim().removePrefix("#")
+                    if (id=="全部" || id.matches(Regex("[0-9]{1,16}")))
+                        transmit("delete") { put("id",if(id=="全部") "all" else id) }
+                }.setNegativeButton("返回",null).show()
+        }
+        panel.addView(debug)
+        action("停止观察") { transmit("cancel") }
     }
 
     fun request(original: Request): Request {
@@ -120,19 +131,24 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
         val key = "device:" + original.url.host + ":" + original.url.port
         val id = prefs.getString(key,null) ?: nonce().also { check(prefs.edit().putString(key,it).commit()) }
         return original.newBuilder().header("X-Vision-PA","1").header("X-Vision-Device",id)
-            .header("X-Vision-Memory", memoryFlag(memory.isChecked)).build()
+            .header("X-Vision-Voice","1")
+            .header("X-Vision-Multimodal","1")
+            .header("X-Vision-Insight",insightMode(flags))
+            .header("X-Vision-Observe",memoryFlag(flags and 4 != 0))
+            .header("X-Vision-Memory",memoryFlag(flags and 2 != 0)).build()
     }
 
     fun connect(sender: (String) -> Boolean, playing: () -> Boolean, silencer: (Boolean) -> Unit) {
         send = sender
         busy = playing
         mute = silencer
-        note.text = "等待助理状态…"
+        playback.post(heartbeat)
+        note.text = ""
     }
 
     private fun transmit(op: String, extra: JSONObject.() -> Unit = {}) {
         val msg = JSONObject().put("op",op).put("task",task).apply(extra)
-        if (send?.invoke("pa:$msg") != true) note.text = "助理连接已断开"
+        if (send?.invoke("pa:$msg") != true) debug.text = "请先连接助理"
     }
 
     fun receive(msg: JSONObject) {
@@ -141,36 +157,62 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
         when (msg.optString("type")) {
             "status" -> {
                 task = msg.optString("task")
-                state = msg.optString("state")
+                val state = msg.optString("state")
+                debug.text = "观察状态 · $state"
                 if (state == "pending" && delivery(id,prefs.getString("receipt",null)) == Delivery.ACK) {
                     transmit("ack") { put("event",id) }
                     return
                 }
-                note.text = when (state) {
-                    "active" -> "正在留意猫或狗 · 可随时取消"
-                    "paused" -> "观察已暂停 · 点恢复后才继续"
-                    "matched" -> "已匹配 · 点恢复继续处理提醒"
-                    "pending" -> "提醒尚未确认播报 · 点恢复核对"
-                    "delivered" -> "宠物提醒已播报 · 任务完成"
-                    "cancelled" -> "任务已取消"
-                    "expired" -> "任务已到期"
-                    else -> "助理已连接 · 暂无任务"
-                }
-                if (state in listOf("cancelled","expired","delivered")) stopAudio()
+                if (state=="active") note.text="正在按你的委托留意画面"
+                if (state=="cancelled") note.text="已停止观察"
+                if (state=="expired") note.text="观察已结束"
+                if (state=="paused") note.text="观察已暂停。想继续时直接告诉我。"
+                if (state=="pending") note.text="还有一条提醒，想听时请说继续。"
+                if (state in listOf("cancelled","expired","paused")) stopAudio()
             }
             "memory" -> memories.text = msg.optString("text")
-            "paused" -> memory.isChecked = false
-            "info" -> note.text = msg.optString("text")
+            "consent" -> {
+                val mask = when (msg.optString("feature")) {
+                    "memory" -> 2
+                    "tips" -> 8
+                    else -> 12
+                }
+                save(flags and mask.inv())
+                memories.text=""
+            }
+            "tip" -> {
+                val expires=msg.optLong("expires")
+                if (flags and 8 == 0 || !id.matches(Regex("[0-9a-f]{32}")) || pending.isNotEmpty() ||
+                    System.currentTimeMillis() >= expires || runCatching { busy() }.getOrDefault(true)) return
+                val text=msg.optString("text").take(46)
+                note.text=text
+                pending="tip"+id
+                speakWhenIdle(pending,text,expires)
+            }
+            "say" -> {
+                val text=msg.optString("text")
+                if (pending.isNotEmpty() && !pending.startsWith("reply")) { note.text=text; return }
+                stopAudio()
+                note.text=text
+                pending="reply"+nonce()
+                speakWhenIdle(pending,text,System.currentTimeMillis()+25000)
+            }
             "reminder" -> if (msg.optString("task") == task && id.matches(Regex("[0-9a-f]{32}"))) {
-                val text = msg.optString("text").take(36)
+                val text = msg.optString("text").take(60)
                 val expiry = msg.optLong("expires")
+                if (pending.startsWith("reply")) stopAudio()
                 if (pending.isNotEmpty() || System.currentTimeMillis() >= expiry) return
                 when (delivery(id,prefs.getString("receipt",null))) {
                     Delivery.ACK -> transmit("ack") { put("event",id) }
-                    Delivery.HOLD -> note.text = "播报曾中断，未确认送达。可取消后重新创建。"
+                    Delivery.HOLD -> note.text = "上次播报中断，未重复播报"
                     Delivery.START -> {
-                        pending = id
                         note.text = text
+                        if (msg.optString("style")=="text") {
+                            if (prefs.edit().putString("receipt","done:$id").commit())
+                                transmit("ack") { put("event",id) }
+                            return
+                        }
+                        pending = id
                         speakWhenIdle(id,text,expiry)
                     }
                 }
@@ -180,7 +222,8 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
 
     private fun speakWhenIdle(id: String, text: String, expiry: Long) {
         if (pending != id) return
-        if (System.currentTimeMillis() >= expiry) { stopAudio(); note.text = "提醒已到期"; return }
+        val reminder = id.length==32
+        if (System.currentTimeMillis() >= expiry) { stopAudio(); note.text = "播报已过期"; return }
         if (runCatching { busy() }.getOrDefault(true)) {
             loop.postDelayed({ speakWhenIdle(id,text,expiry) }, 250)
             return
@@ -188,7 +231,7 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
         fun error() {
             if (id != pending) return
             stopAudio()
-            note.text = "未确认播报，请检查本机离线中文语音包"
+            note.text = "$text\n未能播报，请检查本机离线中文语音包"
         }
         runCatching {
             engine = TextToSpeech(ctx.applicationContext) { code ->
@@ -208,14 +251,15 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
                             override fun onDone(utteranceId: String) {
                                 loop.post {
                                     if (utteranceId != id || pending != id || engine !== tts) return@post
-                                    if (!prefs.edit().putString("receipt","done:$id").commit()) return@post error()
+                                    if (reminder && !prefs.edit().putString("receipt","done:$id").commit()) return@post error()
                                     stopAudio()
-                                    transmit("ack") { put("event",id) }
+                                    if (id.startsWith("tip")) transmit("tip_ack") { put("event",id.drop(3)) }
+                                    if (reminder) transmit("ack") { put("event",id) }
                                 }
                             }
                         })
                         check(System.currentTimeMillis() < expiry)
-                        check(prefs.edit().putString("receipt","started:$id").commit())
+                        if (reminder) check(prefs.edit().putString("receipt","started:$id").commit())
                         mute(true)
                         check(tts.speak(text,TextToSpeech.QUEUE_FLUSH,null,id) == TextToSpeech.SUCCESS)
                     }.onFailure { error() }
@@ -233,16 +277,19 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
         engine = null
     }
 
+    fun speaking() {
+        if (pending.startsWith("tip") || pending.startsWith("reply")) stopAudio()
+    }
+
     fun close() {
-        memory.isChecked = false
+        playback.removeCallbacksAndMessages(null)
         memories.text = ""
-        command.setText("当看到宠物后提醒我")
+        note.text = ""
+        debug.text = ""
         stopAudio()
         send = null
         busy = { false }
         mute = {}
         task = ""
-        state = ""
-        note.text = hint
     }
 }

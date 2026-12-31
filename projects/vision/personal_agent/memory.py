@@ -9,7 +9,7 @@ import time
 
 ZONE = timezone(timedelta(hours=8))
 LEGACY = ("我喜欢猫", "我喜欢狗")
-LIMIT = 32
+LIMIT = 12  # context size only
 BLOCK = re.compile(
     r"密码|敏感|保密|隐私|密钥|口令|凭据|验证码|银行卡|身份证|护照|住址|手机号|电话|病历|诊断|"
     r"联系方式|银行卡号|家庭地址|地址是|住在|邮箱|私钥|钥匙放|账号|帐户|他[的说]|她[的说]|我的?(朋友|同事|家人|同学|客户)|"
@@ -67,6 +67,19 @@ class Facts:
         self.db.execute("""CREATE TABLE IF NOT EXISTS facts(
             id INTEGER PRIMARY KEY AUTOINCREMENT, fact TEXT NOT NULL, key TEXT UNIQUE,
             topic TEXT, kind TEXT, source TEXT, created INTEGER, expires INTEGER)""")
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS terms(
+                term TEXT NOT NULL, id INTEGER NOT NULL, PRIMARY KEY(term,id)) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS term_owner ON terms(id);
+            CREATE INDEX IF NOT EXISTS expiry ON facts(expires);
+            CREATE TRIGGER IF NOT EXISTS discard_terms AFTER DELETE ON facts
+            BEGIN DELETE FROM terms WHERE id=old.id; END;
+        """)
+        with self.db:
+            for row in self.db.execute(
+                "SELECT * FROM facts f WHERE NOT EXISTS(SELECT 1 FROM terms t WHERE f.id=t.id)"
+            ):
+                self.index(row["id"], row["fact"], row["topic"])
         # Hermes 0.8 could only have written these two strings. Keep its file for rollback,
         # but mirror any removal before committing, so re-opening never resurrects a deletion.
         self.legacy = directory / "memories" / "USER.md"
@@ -82,33 +95,40 @@ class Facts:
     def close(self):
         self.db.close()
 
-    def rows(self, query="", limit=LIMIT):
-        now = int(self.clock())
+    def index(self, key, fact, topic):
+        self.db.executemany(
+            "INSERT OR IGNORE INTO terms VALUES (?,?)", [(term, key) for term in grams(fact) | grams(topic)]
+        )
+
+    def rows(self, query="", limit=LIMIT, offset=0):
         with self.db:
-            self.db.execute("DELETE FROM facts WHERE expires<=?", (now,))
-        rows = list(self.db.execute("SELECT * FROM facts ORDER BY id DESC"))
-        if query:
-            g = grams(query)
+            self.db.execute("DELETE FROM facts WHERE expires<=?", (int(self.clock()),))
+        tokens = sorted(grams(query))[:120]
+        if tokens:
+            marks = ",".join("?" for _ in tokens)
+            return list(
+                self.db.execute(
+                    f"""SELECT f.* FROM terms t JOIN facts f ON t.id=f.id
+                WHERE term IN ({marks}) GROUP BY f.id ORDER BY count(*) DESC,f.id DESC LIMIT ? OFFSET ?""",
+                    (*tokens, limit, offset),
+                )
+            )
+        return list(self.db.execute("SELECT * FROM facts ORDER BY id DESC LIMIT ? OFFSET ?", (limit, offset)))
 
-            def score(r):
-                hay = norm(r["fact"] + r["topic"])
-                return 20 * (norm(query) in hay) + len(grams(hay) & g)
-
-            rows = sorted(filter(score, rows), key=score, reverse=True)
-        return rows[:limit]
+    def candidates(self, query):
+        return {r["id"]: r for r in self.rows(query, 6) + self.rows(limit=5)}
 
     def context(self, query=""):
         return [
-            f"{date(r['created'])} {r['kind']} · {r['fact']}"
-            for r in self.rows(query, 6 if query else LIMIT)
+            f"{date(r['created'])} {r['kind']} · {r['fact']}" for r in self.rows(query, 6 if query else LIMIT)
         ]
 
-    def show(self, query=""):
+    def show(self, query="", offset=0):
         return (
             "\n".join(
                 f"#{r['id']} {date(r['created'])} {r['source']} · {r['fact']}"
                 + (f"（至 {date(r['expires'])}）" if r["expires"] else "")
-                for r in self.rows(query)
+                for r in self.rows(query, offset=offset)
             )
             or "没有已保存的偏好或记忆"
         )
@@ -124,45 +144,59 @@ class Facts:
         self.db.executemany("DELETE FROM facts WHERE id=?", [(i,) for i in ids])
 
     def forget(self, target):
-        rows = self.rows()
         if target == "全部记忆":
-            ids = [r["id"] for r in rows]
+            with self.db:
+                self._remove(
+                    [r[0] for r in self.db.execute("SELECT id FROM facts WHERE fact IN (?,?)", LEGACY)]
+                )
+                self.db.execute("DELETE FROM facts")
+            return True
         elif target == "偏好":
-            ids = [r["id"] for r in rows if r["fact"] in LEGACY]
+            ids = [r[0] for r in self.db.execute("SELECT id FROM facts WHERE fact IN (?,?)", LEGACY)]
         else:
-            ids = [
-                r["id"]
-                for r in rows
-                if str(r["id"]) == target.lstrip("#") or (len(target) >= 2 and target in r["fact"])
-            ]
+            number = target.lstrip("#")
+            if number.isdigit() and len(number) <= 16:
+                ids = [r[0] for r in self.db.execute("SELECT id FROM facts WHERE id=?", (int(number),))]
+            elif len(target) >= 2:
+                ids = [
+                    r[0]
+                    for r in self.db.execute("SELECT id FROM facts WHERE instr(fact,?) LIMIT 2", (target,))
+                ]
+            else:
+                return False
             if len(ids) != 1:
                 return False
         with self.db:
             self._remove(ids)
         return True
 
-    def add(self, fact, topic, kind, source, replace=0):
-        if not eligible(fact) or len(fact) > 100 or not norm(fact):
+    def add(self, fact, topic, kind, source, replace=0, *, semantic=False):
+        if (
+            (not semantic and not eligible(fact))
+            or BLOCK.search(fact)
+            or BLOCK.search(topic)
+            or len(fact) > 160
+            or len(norm(fact)) < 2
+        ):
             return False
-        rows = self.rows()
-        if any(r["key"] == norm(fact) for r in rows):
+        self.rows(limit=1)
+        if self.db.execute("SELECT id FROM facts WHERE key=?", (norm(fact),)).fetchone():
             return False
-        if replace and not any(r["id"] == replace for r in rows):
-            return False
-        if not replace and len(rows) >= LIMIT:
+        if replace and not self.db.execute("SELECT id FROM facts WHERE id=?", (replace,)).fetchone():
             return False
         now = int(self.clock())
-        days = 30 if kind in ("计划", "承诺") else 0
+        days = 7 if kind == "暂定" else 30 if kind in ("计划", "承诺") else 0
         if re.search("今天|今晚|明天|后天|下周|本周|这周", fact):
             days = 14 if "周" in fact else 3 if "后天" in fact else 2 if "明天" in fact else 1
         expires = now + days * 86400 if days else None
         with self.db:
             if replace:
                 self._remove([replace])
-            self.db.execute(
+            cursor = self.db.execute(
                 "INSERT INTO facts VALUES(NULL,?,?,?,?,?,?,?)",
                 (fact, norm(fact), topic, kind, source, now, expires),
             )
+            self.index(cursor.lastrowid, fact, topic)
         return True
 
 
@@ -215,8 +249,7 @@ class Memory:
             return
         if text.startswith("查询偏好"):
             return await self.info(
-                "、".join(r["fact"] for r in self.store.rows() if r["fact"] in LEGACY)
-                or "没有已保存的偏好"
+                "、".join(r["fact"] for r in self.store.rows() if r["fact"] in LEGACY) or "没有已保存的偏好"
             )
         if text.startswith("查询记忆"):
             return await self.info(self.store.show(text[4:].strip()))
@@ -244,9 +277,7 @@ class Memory:
             return
         if self.jobs.full():
             return await self.info("记忆队列已满，本句未保存")
-        self.jobs.put_nowait(
-            (self.revision, text, source, explicit, int(correction[1]) if correction else 0)
-        )
+        self.jobs.put_nowait((self.revision, text, source, explicit, int(correction[1]) if correction else 0))
         if not self.worker or self.worker.done():
             self.worker = asyncio.create_task(self.run())
 

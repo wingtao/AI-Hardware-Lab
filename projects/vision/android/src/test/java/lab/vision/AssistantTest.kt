@@ -4,6 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AssistantTest {
+    @Test fun noImplicitTipsFromPreviousConsent() {
+        assertEquals("off",insightMode(consentFlags(true,true)))
+        assertEquals("off",insightMode(consentFlags(false,false,false,true)))
+        assertEquals("low",insightMode(consentFlags(false,false,true,true)))
+        assertEquals("normal",insightMode(consentFlags(true,false,true)))
+    }
+
+    @Test fun grantsAreIndependent() {
+        assertEquals(1, consentFlags(false,false))
+        assertEquals(3, consentFlags(true,false))
+        assertEquals(5, consentFlags(false,true))
+        assertEquals(7, consentFlags(true,true))
+    }
     @Test fun memoryRequiresDeliberateConsent() {
         assertEquals("0", memoryFlag(false))
         assertEquals("1", memoryFlag(true))

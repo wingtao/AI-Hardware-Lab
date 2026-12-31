@@ -27,3 +27,5 @@ personal_agent/*.wav
 personal_agent/*.log
 personal_agent/memory-test-id
 .ruff_cache/
+
+personal_agent/voice-test-id

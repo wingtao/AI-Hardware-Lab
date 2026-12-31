@@ -5,9 +5,13 @@ After=vision-docker.service
 [Service]
 WorkingDirectory=%h/pa/current
 EnvironmentFile=%h/.local/state/vision/gateway.env
+EnvironmentFile=-%h/.local/state/vision-pa/text.env
 Environment=VISION_PA_STATE=%h/.local/state/vision-pa
 Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=%h/pa/hermes/.venv/bin/python -u server.py
+RuntimeDirectory=vision-pa-tmp
+RuntimeDirectoryMode=0700
+Environment=VISION_EPHEMERAL=%t/vision-pa-tmp
 UMask=0077
 NoNewPrivileges=true
 LimitCORE=0

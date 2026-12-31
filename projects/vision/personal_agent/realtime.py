@@ -27,10 +27,20 @@ class Realtime:
         self.dirty = False
         self.responding = False
 
+    def configure(self, session):
+        pass
+
+    def initial_context(self):
+        return self.memory.store.context() if self.memory.enabled else []
+
+    @property
+    def running(self):
+        return not self.memory.closed
+
     async def setup(self):
         from memory import date
 
-        facts = self.memory.store.context() if self.memory.enabled else []
+        facts = self.initial_context()
         session = {
             "modalities": ["audio", "text"],
             "instructions": RULES + "今天是" + date(time.time()) + json.dumps(facts, ensure_ascii=False),
@@ -48,6 +58,7 @@ class Realtime:
                 "silence_duration_ms": 800,
             },
         }
+        self.configure(session)
         await self.socket.send(json.dumps({"type": "session.update", "session": session}))
         self.dirty = False
 
@@ -122,7 +133,7 @@ class Realtime:
         runtime = self.memory.runtime
         url = runtime.url.replace("https://", "wss://").split("/compatible-mode/")[0]
         url += "/api-ws/v1/realtime?model=qwen3.5-omni-flash-realtime"
-        while self.memory.enabled:
+        while self.running:
             generation = self.generation
             async with connect(
                 url,

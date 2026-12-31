@@ -67,7 +67,9 @@ class MainActivity : Activity() {
         fun field(title: String) = EditText(this).apply {
             hint = title; setSingleLine(); controls.add(this); root.addView(this)
         }
-        label("随身视觉实验", 24f)
+        label("随身视觉助理", 25f)
+        val advanced = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val sourceStart = root.childCount
         source = Switch(this).apply {
             text = "使用 ESP32 外接摄像头"; controls.add(this); root.addView(this)
         }
@@ -104,6 +106,11 @@ class MainActivity : Activity() {
         }
         history.recent.firstOrNull()?.let(::selectBoard)
         source.isChecked = history.external
+        while(root.childCount > sourceStart) {
+            val item = root.getChildAt(sourceStart)
+            root.removeView(item)
+            advanced.addView(item)
+        }
         texture = TextureView(this)
         image = ImageView(this)
         root.addView(FrameLayout(this).apply {
@@ -115,9 +122,17 @@ class MainActivity : Activity() {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         stats = label("回声只回放录音，AI 对话才会回答问题", 14f)
+        root.addView(Button(this).apply {
+            text="AI 对话"
+            textSize=19f
+            setTextColor(Color.WHITE)
+            backgroundTintList=android.content.res.ColorStateList.valueOf(0xff11655c.toInt())
+            setOnClickListener { begin("live") }
+            modes["live"]=this
+        },-1,dp(64))
         val buttons = LinearLayout(this)
-        root.addView(buttons)
-        for ((title, mode) in listOf("仅预览" to "", "回声" to "echo", "AI 对话" to "live")) {
+        advanced.addView(buttons)
+        for ((title, mode) in listOf("仅预览" to "", "回声" to "echo")) {
             val button = Button(this).apply {
                 text = title; setOnClickListener { begin(mode) }
             }
@@ -130,8 +145,15 @@ class MainActivity : Activity() {
             root.addView(this)
         }
         assistant = Assistant(this, root)
-        controls.add(assistant.toggle)
-        controls.add(assistant.memory)
+        label("直接说“看到台灯叫我一声”，或者问问眼前的东西。",15f)
+        advanced.addView(stats.also { root.removeView(it) })
+        advanced.visibility = if(pairing.address==null) View.VISIBLE else View.GONE
+        root.addView(Button(this).apply {
+            text="设置与调试"
+            setOnClickListener { advanced.visibility=if(advanced.visibility==View.VISIBLE) View.GONE else View.VISIBLE }
+        })
+        root.addView(advanced)
+        val fieldsStart = root.childCount
         label("预览不收音。回声和对话会上传画面与语音，对话会调用付费模型。请先征得同意，切到后台自动停止。", 13f)
         endpoint = field("网关地址 wss://…").apply { setText(pairing.address ?: getString(R.string.gateway_default)) }
         token = field("网关口令，非模型密钥").apply {
@@ -156,6 +178,12 @@ class MainActivity : Activity() {
             scroll.scrollTo(0, 0)
         }
         action("本机自检 · 录音 2 秒后回放") { begin("local") }
+        while(root.childCount > fieldsStart) {
+            val item = root.getChildAt(fieldsStart)
+            root.removeView(item)
+            advanced.addView(item)
+        }
+        assistant.settings(advanced,{endpoint.text.toString()}) { active?.stop("已停止对话") }
         updateHint()
         if (pairing.matches(endpoint.text.toString())) status.text = "已配对 · 可直接点「AI 对话」"
         endpoint.addTextChangedListener(object : TextWatcher {
@@ -215,6 +243,10 @@ class MainActivity : Activity() {
             status.text = "请先在下方填入网关口令，点「检查连接」"
             return
         }
+        if (mode=="live" && !assistant.ready(endpoint.text.toString())) {
+            assistant.permissions(endpoint.text.toString()) { begin("live") }
+            return
+        }
         val missing = if (mode == "check") emptyList() else listOfNotNull(if (!source.isChecked) CAMERA else null,
             if (mode.isNotEmpty()) RECORD_AUDIO else null)
             .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
@@ -256,7 +288,7 @@ class MainActivity : Activity() {
     private class Preview(val stamp: Long, val bitmap: Bitmap, val bytes: ByteArray, val stream: Boolean)
 
     private inner class Run(val mode: String) : WebSocketListener() {
-        private val useAgent = mode == "live" && assistant.toggle.isChecked
+        private val useAgent = mode == "live" && assistant.enabled
         private val loop = Handler(Looper.getMainLooper())
         private var feedback: Feedback? = null
         private var startingVoice = false
@@ -608,6 +640,7 @@ class MainActivity : Activity() {
                             "已配对并保存口令 · 可点「回声」或「AI 对话」" else "连接成功 · 可点「回声」或「AI 对话」")
                     }
                     "interrupt" -> {
+                        if (useAgent) assistant.speaking()
                         try { voice?.interrupt() } catch (_: Exception) { return@post stop("播放中断，请重新连接") }
                         feedback?.heard(SystemClock.elapsedRealtime())
                     }

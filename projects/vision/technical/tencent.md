@@ -57,7 +57,8 @@ python deploy/tencent_tat.py publish
 
 | 配置 | 使用位置 | 更新方式 |
 | --- | --- | --- |
-| 百炼 DASHSCOPE_API_KEY 和工作空间 DASHSCOPE_WORKSPACE_ID | 东京网关需要在运行时读取。开发环境仅在本地调用或经授权安全传输时需要相应配置 | 更新服务器专用账号的私有配置后执行部署脚本的 reload，再验证服务。只改云开发环境个人变量、推送代码或重启旧容器均不会替换运行时值 |
+| 百炼 DASHSCOPE_API_KEY 和工作空间 DASHSCOPE_WORKSPACE_ID | 东京网关和个人助理服务都需要在运行时读取。开发环境仅在本地调用或经授权安全传输时需要相应配置 | 更新服务器专用账号的私有配置后执行部署脚本的 reload，重启 vision-pa，再验证两项服务。只改云开发环境个人变量、推送代码或重启旧容器均不会替换运行时值 |
+| DEEPSEEK_API_KEY | 仅东京 vision-pa 需读取独立 text.env，云环境用于授权的配置传输 | 见[图文助理配置](voice.md#模型配置与回滚)，只重启 vision-pa，不应写入 gateway.env |
 | VISION_TOKEN | 服务端保存，手机配对后在本机加密保存 | 独立于模型凭据。轮换该口令后手机需要重新配对 |
 | 腾讯云管理凭据 | 仅受信任的部署环境需要 | 用于调用 TAT。不要放入网关、APK、固件或代码仓库。原北京 ECS 的运维凭据也不属于东京网关 |
 
