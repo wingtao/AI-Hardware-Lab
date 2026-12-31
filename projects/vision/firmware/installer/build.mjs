@@ -9,6 +9,7 @@ const merged = file('.merged');
 const app = file('');
 assert.equal(merged.length, 16 * 1024 * 1024);
 assert(app.includes('VISION/1 SENSOR') && app.includes('VISION WIFI '), 'Expected GOOUUU V1.5 build');
+assert(app.includes('mjpeg-v1') && app.includes('/stream'), 'Expected streaming firmware');
 assert.equal(app.readUInt16LE(12), 9); // ESP32-S3
 const equalAt = (offset, data) => assert(merged.subarray(offset,offset+data.length).equals(data));
 equalAt(0, file('.bootloader'));

@@ -1,6 +1,7 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <esp_camera.h>
+#include "preview.h"
 #if defined(VISION_GOOUUU_V15)
 #include "goouuu_v15.h"
 #elif __has_include("config.h")
@@ -18,6 +19,7 @@ void capture() {
     return;
   }
   http.sendHeader("Cache-Control", "no-store");
+  http.sendHeader("X-Vision-Stream", "mjpeg-v1");
   http.setContentLength(frame->len);
   http.send(200, "image/jpeg", "");
   http.client().write(frame->buf, frame->len);
@@ -95,6 +97,7 @@ void setup() {
   WiFi.begin(WIFI_NAME, WIFI_PASSWORD);
 #endif
   http.on("/capture", HTTP_GET, capture);
+  http.on("/stream", HTTP_GET, []() { preview::startStream(http.client()); });
   ready=true;
 }
 
@@ -103,6 +106,7 @@ void loop() {
 #ifdef VISION_GOOUUU_V15
   provisioning::poll(ready);
   if (serving && (provisioning::connecting || provisioning::state == "IDLE")) {
+    preview::closeStream();
     http.stop();
     serving = false;
   }
@@ -111,6 +115,7 @@ void loop() {
   if (!ready) { delay(500); return; }
 #endif
   if (WiFi.status()!=WL_CONNECTED) {
+    preview::closeStream();
     if (serving) http.stop();
     serving=false;
 #ifdef VISION_GOOUUU_V15
@@ -133,5 +138,6 @@ void loop() {
     serving=true;
   }
   http.handleClient();
+  preview::tick();
   delay(2);
 }

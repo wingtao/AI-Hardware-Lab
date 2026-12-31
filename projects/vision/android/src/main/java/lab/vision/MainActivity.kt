@@ -20,6 +20,7 @@ import okio.ByteString
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
@@ -182,12 +183,19 @@ class MainActivity : Activity() {
         super.onPause()
     }
 
+    private class Preview(val stamp: Long, val bitmap: Bitmap, val bytes: ByteArray, val stream: Boolean)
+
     private inner class Run(val mode: String) : WebSocketListener() {
         private val loop = Handler(Looper.getMainLooper())
         private var feedback: Feedback? = null
         private var startingVoice = false
         private var acknowledged = 0
         private var board: Board? = null
+        private val pendingFrame = AtomicReference<Preview?>()
+        private val rate = PreviewRate()
+        private val upload = ImagePacer()
+        private var previewInfo = ""
+        private var nextStats = 0L
         private var camera: Camera? = null
         private var ws: WebSocket? = null
         private var probe: Call? = null
@@ -209,6 +217,7 @@ class MainActivity : Activity() {
             // Stop uploads before tearing down native devices. One failed release must
             // never skip the remaining devices or leave controls permanently disabled.
             runCatching { board?.cancel() }
+            pendingFrame.set(null)
             runCatching { probe?.cancel() }
             runCatching { ws?.cancel() }
             voice?.close()
@@ -325,20 +334,33 @@ class MainActivity : Activity() {
         }
 
         private fun poll(cam: Board) {
-            if (closed || feedback?.finishedCapture == true) return
-            thread {
+            thread(name = "board-preview") {
                 try {
-                    val stamp = SystemClock.elapsedRealtime()
-                    val (bitmap, bytes) = cam.read()
-                    loop.post {
-                        if (!closed) {
-                            image.setImageBitmap(bitmap)
-                            frame(stamp, bytes)
-                            loop.postDelayed({ poll(cam) }, 500)
-                        }
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    cam.receive(SystemClock::elapsedRealtime) { stamp, bytes, stream ->
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                        require(bounds.outWidth in 1..1280 && bounds.outHeight in 1..1280)
+                        val bitmap = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
+                        if (closed || cam.cancelled) return@receive
+                        // At most one undrawn frame. A busy UI must not replay a backlog.
+                        val old = pendingFrame.getAndSet(Preview(stamp, bitmap, bytes, stream))
+                        if (old == null) loop.post { drawLatest() } else old.bitmap.recycle()
                     }
-                } catch (_: Exception) { fail("取图失败，检查 Wi-Fi、IP 和 /capture") }
+                } catch (_: Exception) {
+                    if (!closed && !cam.cancelled) fail("取图失败，检查 Wi-Fi、IP 和 /capture")
+                }
             }
+        }
+
+        private fun drawLatest() {
+            val item = pendingFrame.getAndSet(null) ?: return
+            if (closed || feedback?.finishedCapture == true) return
+            val now = SystemClock.elapsedRealtime()
+            if (now - item.stamp >= 2000) return
+            image.setImageBitmap(item.bitmap)
+            rate.displayed(now)
+            previewInfo = (if (item.stream) "连续流" else "单帧") + " · " + rate.label
+            frame(item.stamp, item.bytes)
         }
 
         private var prior = -1L
@@ -371,13 +393,17 @@ class MainActivity : Activity() {
             if (mode == "local") {
                 prepareVoice(null)
             } else if (mode.isEmpty()) {
-                status.text = "本地预览 · 未收音"
-            } else if (socket != null && ready && socket.queueSize() < 64000) {
+                if (frames == 1) status.text = "本地预览 · 未收音"
+            } else if (socket != null && ready && upload.allow(SystemClock.elapsedRealtime(), socket.queueSize())) {
                 if (!socket.send(packet('J', stamp, bytes))) return stop("上传失败")
                 sent++
                 prepareVoice(socket)
             }
-            if (!closed && voice == null) stats.text = "采集 $frames 帧 · 发送 $sent 帧"
+            if (!closed && voice == null && stamp >= nextStats) {
+                nextStats = stamp + 300
+                stats.text = if (board == null) "采集 $frames 帧 · 发送 $sent 帧"
+                    else "$previewInfo · 采集 $frames 帧"
+            }
         }
 
         private fun prepareVoice(socket: WebSocket?) {
@@ -406,6 +432,7 @@ class MainActivity : Activity() {
                 v.start(socket, state.single, ::fail) {
                     loop.post {
                         if (!closed) {
+                            board?.cancel()
                             state.recorded()
                             if (socket == null) state.reply(SystemClock.elapsedRealtime())
                         }
@@ -435,7 +462,8 @@ class MainActivity : Activity() {
                 else -> "已发 $sent 帧"
             }
             val route = runCatching { v.route() }.getOrDefault("系统音频")
-            stats.text = "$input · $route · $counter"
+            val preview = if (board == null || state.finishedCapture) "" else "\n$previewInfo"
+            stats.text = "$input · $route · $counter$preview"
             loop.postDelayed({ refresh(v, state) }, 200)
         }
 

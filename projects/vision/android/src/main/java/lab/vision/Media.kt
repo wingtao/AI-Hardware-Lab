@@ -1,7 +1,5 @@
 package lab.vision
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.media.*
 import android.media.audiofx.AcousticEchoCanceler
 import android.os.SystemClock
@@ -33,25 +31,6 @@ internal fun gatewayUrl(base: String, mode: String): String {
     }
     require(base.none { it in "?#@" })
     return base.trimEnd('/') + "/ws/" + mode
-}
-
-internal class Board(ip: String) {
-    private val http = OkHttpClient.Builder().followRedirects(false)
-        .proxy(java.net.Proxy.NO_PROXY).callTimeout(2, TimeUnit.SECONDS).build()
-    private val request = Request.Builder().url(cameraUrl(ip)).build()
-    fun cancel() = http.dispatcher.cancelAll()
-
-    fun read(): Pair<Bitmap, ByteArray> = http.newCall(request).execute().use { response ->
-        val body = requireNotNull(response.body)
-        require(response.isSuccessful && body.contentType()?.subtype == "jpeg")
-        val stream = body.source()
-        require(!stream.request(524289))
-        val bytes = stream.readByteArray()
-        val info = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, info)
-        require(info.outWidth in 1..1280 && info.outHeight in 1..1280)
-        requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size)) to bytes
-    }
 }
 
 // AudioRecord and AudioTrack are native handles. Keep only non-blocking hardware

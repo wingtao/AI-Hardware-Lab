@@ -17,13 +17,13 @@ label{display:inline-block;margin:5px 12px 12px 0;font-size:14px}input{display:b
 details{font-size:14px;margin:16px 6px}summary{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere}output{font-size:22px;color:#006e65;font-weight:700;display:block;overflow-wrap:anywhere}
 </style>
 <header><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#006e65"/><circle cx="19" cy="21" r="11" fill="none" stroke="#fff" stroke-width="3"/><circle cx="19" cy="21" r="5" fill="#82ecbc"/><circle cx="31" cy="9" r="2" fill="white"/></svg> VISION <b>GOOUUU · V1.5 · N16R8</b></header>
-<h1>设置外接摄像头</h1>
+<h1>设置外接摄像头 · 连续流版</h1>
 <p>在 Mac 上用 Chrome 打开本文件。用一根数据线连接板上标有 <strong>TTL</strong> 的 USB-C 口。只接这一个口，关闭其他串口工具。</p>
 <aside aria-live="polite"><strong id="status">等待连接 · 初次使用请先检测开发板</strong><div id="detail"></div><progress hidden id="bar" max="100" value="0"></progress></aside>
 <section><h2>01　连接开发板</h2><p>选择新出现的 USB 串口，名称可能包含 usbserial 或 wchusbserial。检测会重启开发板，不写入 Flash。</p>
 <button id="detect" class="primary">检测开发板</button>
 <button id="monitor">已烧录，直接读取状态</button></section>
-<section><h2>02　安装 Vision 固件</h2>
+<section><h2>02　安装 Vision 连续流固件</h2>
 <p>仅用于 GOOUUU ESP32-S3-CAM V1.5。安装将覆盖原程序和分区表，建议先备份。16 MB 备份需要几分钟，可能含私人配置，请保存在本机。</p>
 <button id="backup" disabled>备份 Flash</button><button id="flash" class="primary" disabled>写入并校验</button>
 <button id="release" disabled>断开连接</button></section>
@@ -33,8 +33,8 @@ details{font-size:14px;margin:16px 6px}summary{cursor:pointer}pre{white-space:pr
 <label>Wi-Fi 密码<input type="password" autocomplete="off" id="password" disabled></label><br>
 <button id="join" class="primary" disabled>发送到开发板</button><button id="forget" disabled>清除板上配网记录</button></section>
 <section><h2>04　在安卓 App 中预览</h2><output id="ip"></output>
-<p>打开「使用 ESP32 外接摄像头」，只输入上方显示的 IP，点「仅预览」。盖住手机相机并移动板子，确认画面更新后再点「AI 对话」。</p>
-<small>板上 /capture 无访问口令，局域网其他设备也可能看到画面。不要做公网映射，测试完请把板子断电。</small></section>
+<p>用 Android 0.5 或更新版本，打开「使用 ESP32 外接摄像头」，输入上方 IP，点「仅预览」。几秒后查看「连续流」和帧率。盖住手机相机并移动板子，确认画面更新后再点「AI 对话」。</p>
+<small>板上 /capture 和 /stream 均无访问口令，局域网其他设备也可能看到画面。不要做公网映射，测试完请把板子断电。</small></section>
 <details><summary>检测不到开发板或连接失败</summary><p>先确认使用数据线和 TTL 口。若自动复位失败，按住 BOOT，点按 RST，松开 BOOT，再次检测。若 Mac 提示连接配件，请允许。烧录后若无法读取状态，点按 RST，重新读取状态即可。</p></details>
 <details><summary>开源工具许可</summary><pre><!--licenses--></pre></details>
 <!--bundle-->

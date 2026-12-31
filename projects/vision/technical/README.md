@@ -14,7 +14,7 @@ ESP32-S3-CAM + OV5640 ─ Wi-Fi JPEG ────┤ 两选一
 
 | 部分 | 选型与理由 |
 | --- | --- |
-| [板端](../firmware/vision_cam/) | Arduino ESP32 3.2.0，VGA JPEG，GET /capture。[GOOUUU V1.5](hardware.md) 支持[离线烧录与 USB 配网](setup.md#mac-v15)，其他板型保留手动配置。图传接口没有鉴权，仅限隔离局域网 |
+| [板端](../firmware/vision_cam/) | Arduino ESP32 3.2.0，VGA JPEG，GET /capture 和可选 /stream。[GOOUUU V1.5](hardware.md) 支持[离线烧录与 USB 配网](setup.md#mac-v15)，其他板型保留手动配置。图传接口没有鉴权，仅限隔离局域网 |
 | [手机](../android/) | Kotlin 原生界面、Camera、AudioRecord、AudioTrack、OkHttp。手机统一取图、收音、播放和处理停止。只输入网关口令 |
 | [网关](../gateway/app.py) | Python 3.11/3.12、FastAPI、WebSocket。每连接独立保存最近一帧，服务端持有供应商密钥。断开即释放会话 |
 | [模型适配](../gateway/providers.py) | 默认北京地域 Qwen3.5 Omni Flash Realtime。选择依据是中文交互、国内接入和官方摄像头示例，准确率、延迟与单位费用仍需对账 |
@@ -27,7 +27,9 @@ ESP32-S3-CAM + OV5640 ─ Wi-Fi JPEG ────┤ 两选一
 
 ### 会话与媒体
 
-- App 从同一单调时钟标记音视频，约每秒两帧。上行消息含 A 或 J、8 字节大端毫秒时间戳、PCM 或 JPEG。模型会话走 /ws/live，本地网关回放走 /ws/echo。两者均要求 Bearer 认证。公网会话只使用 WSS。Android 的「检查连接」不请求媒体权限。对预设公网域名先用 HTTP/1.1 匿名访问根路径，不跟随重定向，每次限时 5 秒。若未验证到提示页，再用默认协议对照。OkHttp 的 WebSocket 不提供普通 HTTP 请求的阶段回调，因此 HTTPS 探测的 DNS、TCP 和 TLS 阶段仅代表该次探测。填入口令后独立检查 /ws/echo 的 ready。其他网关直接检查回声端点。连接异常按 HTTP 状态、DNS、证书、TLS、超时与断连分类，界面不显示原始异常或请求头。
+- [Android 0.5 外接预览](../android/src/main/java/lab/vision/Board.kt)先请求 /capture。旧板在一个工作线程上串行取图和解码，相邻请求起点至少相隔 100 ms，扣除已用时间。若响应头 X-Vision-Stream 为 mjpeg-v1，则同地址改用 /stream。流中断或解析失败后，本次会话退回 /capture。停止时取消正在读取的请求，主线程最多留一张待显示图片。帧率按交给 ImageView 的帧数和实际间隔计算，不代表传感器曝光频率。断图仍有 3 秒停止保护。
+- [连续流固件](../firmware/vision_cam/preview.h)在端口 80 提供 multipart/x-mixed-replace，边界 visionframe，逐帧携带 Content-Length，JPEG 不超过 512 KiB。每次仅服务一个流客户端，新连接替代旧连接。取帧间隔至少 84 ms，慢客户端单帧写入预算 800 ms，失败后释放帧和连接。两种接口均只用于可信局域网。
+- App 用手机端单调时钟标记音视频。外接时间戳取请求开始或流帧头开始读取的时间，无法给出真实曝光时间。网关图像发送间隔至少 500 ms，队列已有 64,000 字节时跳过本帧。上行消息含 A 或 J、8 字节大端毫秒时间戳、PCM 或 JPEG。模型会话走 /ws/live，本地网关回放走 /ws/echo。两者均要求 Bearer 认证。公网会话只使用 WSS。Android 的「检查连接」不请求媒体权限。对预设公网域名先用 HTTP/1.1 匿名访问根路径，不跟随重定向，每次限时 5 秒。若未验证到提示页，再用默认协议对照。OkHttp 的 WebSocket 不提供普通 HTTP 请求的阶段回调，因此 HTTPS 探测的 DNS、TCP 和 TLS 阶段仅代表该次探测。填入口令后独立检查 /ws/echo 的 ready。其他网关直接检查回声端点。连接异常按 HTTP 状态、DNS、证书、TLS、超时与断连分类，界面不显示原始异常或请求头。
 - 手机收发 24 kHz 单声道有符号 16 位小端 PCM。网关通过 soxr 连续重采样到 16 kHz 供百炼输入，接收 24 kHz 音频直接转发。Qwen 会话使用 server_vad，省略 voice 使用模型默认音色。实测 Chelsie 在生成语音时返回 InvalidParameter，单看 session.updated 无法发现。
 - 收到 speech_started 时先通知手机停止播放，再发送最近的 JPEG。检查网关收到帧的时间及手机音画时间差，超过 2 秒关闭会话。Qwen 使用 input_image_buffer.append 和纯 Base64。当前每次发问取一帧，节省图像用量，代价是长问题中途移动可能漏看。
 - 未来云端 Agent 负责授权记忆、持续观察和工具调用。它与低延迟语音路径分开，当前未部署。后颈主板到耳侧摄像头的信号完整性也未验证。
