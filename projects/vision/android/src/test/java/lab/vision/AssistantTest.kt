@@ -4,6 +4,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AssistantTest {
+    @Test fun timelineRequiresNewMemoryGrant() {
+        listOf(-1,0,1,2,consentFlags(false,true,true)).forEach { assertEquals("0",timelineFlag(it)) }
+        assertEquals("1", timelineFlag(consentFlags(true,false)))
+        assertEquals("1", timelineFlag(consentFlags(true,true,true)))
+    }
+
     @Test fun onlyExplicitDelegationPermitsAction() {
         val id="c".repeat(32)
         listOf(-1,0,4,consentFlags(true,false,true)).forEach {

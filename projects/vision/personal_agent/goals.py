@@ -357,6 +357,23 @@ class Delegate:
                 if self.samples >= 300:
                     return {"op": "private", "reply": "本次采样已达上限，已暂停。"}
                 reply = self.book.grant(plans, text, self.v.perception.listening)
+                t = getattr(self.v, "timeline", None)
+                if t and t.enabled:
+                    ids = [p["id"] for p in plans]
+                    if len(plans) == 1:
+                        i = ids[0] or self.book.data["next"] - 1
+                        g = next(g for g in self.book.plans if g["id"] == i)
+                        t.focus = i
+                        if g["limit"] == 1 and len(g["actions"]) == 1 and g["state"] == "active":
+                            label = {
+                                "note": "只做记录，不出声",
+                                "speak": "我会提醒你",
+                                "todo": "记到你的待办里",
+                            }.get(g["actions"][0])
+                            if label:
+                                reply = "好，" + g["condition"] + "时，" + label + "。"
+                    else:
+                        t.focus = None
                 self.drop([p["id"] for p in plans])
             else:
                 [(name, args)] = calls

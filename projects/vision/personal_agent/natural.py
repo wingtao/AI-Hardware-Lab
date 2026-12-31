@@ -54,6 +54,19 @@ SENSITIVE = re.compile(
 )
 
 
+def explicit_observation(text):
+    # Skip only intent classification. Delegate still needs real grounded tool calls.
+    return bool(
+        re.fullmatch(
+            r"(?:请)?(?:等会儿?)?(?:看见|看到|听见|听到)[一-鿿A-Za-z0-9]{1,16}(?:时|的时候)?[，, ]*(?:就)?提醒我[一-鿿A-Za-z0-9]{0,18}[。！!]?",
+            text.strip(),
+        )
+        and not re.search(
+            "不|别|没|不要|比如|假如|例子|说|转述|吗|什么|怎么|能否|是否|的话|取消|如果|暂停|假设|可能", text
+        )
+    )
+
+
 class Natural(Realtime):
     def __init__(self, session, camera, insight="", multimodal=False, acoustic=False):
         super().__init__(session.memory)
@@ -73,6 +86,7 @@ class Natural(Realtime):
         self.control_epoch = 0
         self.notes_offer = False
         self.goals = None
+        self.timeline = None
         self.speaking = False
         self.switching = False
         self.multimodal = multimodal
@@ -90,7 +104,9 @@ class Natural(Realtime):
 
     def configure(self, session):
         session.update(tools=TOOLS, tool_choice="auto")
-        session["turn_detection"]["silence_duration_ms"] = 950 if self.goals else 460
+        session["turn_detection"]["silence_duration_ms"] = (
+            760 if self.timeline else 950 if self.goals else 460
+        )
         session["instructions"] = (
             "用简短自然的中文回答当前画面及闲聊。只回答一次。听到用户委托你留意目标、"
             "管理观察、查询或修改个人记忆、撤销许可，必须只调用 assistant，不要朗读确认，绝对不能提前承诺。"
@@ -277,19 +293,44 @@ class Natural(Realtime):
             request["背景"] = self.perception.details()
             if self.goals and self.camera:
                 request.update(mode="intent", 委托=self.goals.context())
-            decision = await self.router.infer(json.dumps(request, ensure_ascii=False))
+            t = self.timeline
+            refs = t.prepare(request, text) if t and t.enabled else {}
+            if t and t.enabled and self.goals and self.camera and explicit_observation(text):
+                decision = {"op": "delegate"}
+            else:
+                decision = await self.router.infer(json.dumps(request, ensure_ascii=False))
             if self.closed or seq != self.serial or epoch != self.control_epoch:
                 return
-            if request.get("mode") == "intent":
+            if request.get("mode") in ("intent", "reflect"):
+                if decision.get("op") == "private":
+                    decision = {}
+                if refs:
+                    rows.update({r["id"]: r for r in mem.store.rows(limit=60) if f"F{r['id']}" in refs})
+                if request["mode"] == "reflect" and decision.get("op") in ("history", "close"):
+                    if decision["op"] == "history":
+                        reply = t.history(decision, refs)
+                    else:
+                        reply = t.close_item(decision, text, refs)
+                        self.perception.clear()
+                    decision = {"op": "private", "reply": reply, "reset": decision["op"] == "close"}
+                elif decision.get("op") == "delegate" and not (self.goals and self.camera):
+                    decision = {"op": "private", "reply": "连续观察需要先在助理权限里开启多项委托。"}
                 task_reference = decision.get("op") in ("recall", "forget") and re.search(
                     "任务|委托|观察记录|待办|代办|提醒", text
                 )
-                if decision.get("op") == "delegate" or task_reference:
+                if (decision.get("op") == "delegate" or task_reference) and self.goals and self.camera:
+                    request.pop("时间线", None)
                     request["mode"] = "delegate"
                     task = await self.router.infer(json.dumps(request, ensure_ascii=False))
                     if self.closed or seq != self.serial or epoch != self.control_epoch:
                         return
                     decision = await self.goals.command(task.get("calls", []), text)
+                elif (
+                    decision.get("op") == "private"
+                    and "reply" in decision
+                    and request.get("mode") == "reflect"
+                ):
+                    pass
                 elif decision.get("op") not in (
                     "chat",
                     "fact",
@@ -303,6 +344,7 @@ class Natural(Realtime):
             op = decision["op"]
             if (
                 op == "chat"
+                and not self.timeline
                 and self.perception.interval
                 and state == "idle"
                 and not self.native
@@ -377,7 +419,7 @@ class Natural(Realtime):
         key = d.get("id", 0)
         old = rows.get(key) if type(key) is int else None
         if op == "private":
-            return d["reply"], False
+            return d["reply"], bool(d.get("reset"))
         if op == "chat":
             return None, False
         if op == "memory_off":
@@ -431,6 +473,11 @@ class Natural(Realtime):
                 quote = text
             saved = mem.store.add(quote, topic, kind, "语音", key, semantic=True)
             if saved:
+                if self.timeline and self.timeline.enabled:
+                    new_id = mem.store.db.execute(
+                        "SELECT id FROM facts WHERE key=?", (norm(quote),)
+                    ).fetchone()[0]
+                    self.timeline.track(new_id, quote, kind)
                 await s.emit("saved", kindName=kind)
                 if old:
                     return "好的，已经改过来了。", True

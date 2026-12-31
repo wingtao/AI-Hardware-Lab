@@ -2,6 +2,8 @@
 
 [安装与联调手册](setup.md) · [硬件选型](hardware.md) · [需求](../requirements/README.md) · [进度](../progress/README.md)
 
+[0.15 私人时间线](timeline.md)统一读取按设备隔离的记忆、归档纪要与已授权的委托记录，通过 Hermes 做语义筛选。前台主动建议另需授权。[产品对照与复用决策](benchmark-0.15.md) · [部署环境与运行时密钥](tencent.md#凭据放在哪里)
+
 ## 当前数据流
 
 ```text

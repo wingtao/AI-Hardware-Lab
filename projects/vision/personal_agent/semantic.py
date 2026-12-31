@@ -29,6 +29,7 @@ def serve():
     from perception import SCENE
     from acoustic import SOUND
     from minutes import SUMMARY
+    from timeline import REFLECT, MOMENT, SITUATION
 
     Path("config.yaml").write_text(json.dumps({"model": {"supports_vision": True}}))
     from run_agent import AIAgent
@@ -107,6 +108,9 @@ def serve():
                     ),
                 ]
             instruction = {
+                "reflect": REFLECT,
+                "moment": MOMENT,
+                "scene": SITUATION if "事件" in row else SCENE,
                 "intent": INTENT,
                 "delegate": DELEGATE,
                 "act": ACT,
@@ -199,7 +203,7 @@ class Router:
                 result = json.loads(
                     await asyncio.wait_for(
                         self.read(b"PA_RESULT "),
-                        18 if mode in ("minutes", "delegate", "act", "observe") else 6,
+                        18 if mode in ("minutes", "delegate", "act", "observe", "moment", "reflect") else 6,
                     )
                 )
                 counts = result.pop("_usage", [0, 0, 0])
@@ -207,7 +211,7 @@ class Router:
                     print(
                         "pa_usage",
                         mode
-                        if mode in ("minutes", "delegate", "act", "observe")
+                        if mode in ("minutes", "delegate", "act", "observe", "moment", "reflect")
                         else "sound"
                         if mode == "sound"
                         else "vision"

@@ -34,6 +34,8 @@ internal fun insightMode(flags: Int) = when {
     else -> "normal"
 }
 
+internal fun timelineFlag(flags: Int) = memoryFlag(flags >= 0 && flags and 3 == 3)
+
 internal fun goalFlag(flags: Int) = memoryFlag(flags >= 0 && flags and 5 == 5)
 
 internal fun acceptAction(flags: Int, id: String, pending: String, expires: Long, now: Long) =
@@ -80,7 +82,7 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
     }
 
     fun ready(address: String): Boolean {
-        identity = "voice14:" + address.trim().trimEnd('/')
+        identity = "voice15:" + address.trim().trimEnd('/')
         flags = prefs.getInt(identity,-1)
         return flags >= 0
     }
@@ -90,13 +92,13 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
         val choices = booleanArrayOf(known && flags and 2 != 0, known && flags and 4 != 0,
             known && flags and 8 != 0, known && flags and 16 != 0)
         val title = TextView(ctx).apply {
-            text = "对话时语音和画面传至东京，百炼实时问答。开启委托或主动建议后，百炼会分析最长 2.4 秒的声音片段。委托和结果私存东京，可查询删除。明确指定时可检索纪要。DeepSeek 接收转写、相关记忆、关键画面及声音类别。会计费。无法辨别说话人，请在私人环境使用并征得在场者同意。\n\n说“大家都同意了，开始记录工作讨论”可切换到安静旁听，纪要存入东京私有目录。选择可在设置中撤销。停止采集或离开页面即停止监听。"
+            text = "对话期间音视频传至东京，百炼处理实时问答及最长 2.4 秒的语音判断。DeepSeek 接收转写、相关资料、关键画面与声音类别。会计费，无法认证说话人，请先征得在场者同意。\n\n开启记忆后，个人摘录、会议分工与已授权委托结果可在东京合并检索，按来源删除。全员同意后可说“开始记录工作讨论”。离开页面即停止采集。"
             setPadding(48,42,48,18)
         }
         AlertDialog.Builder(ctx).setCustomTitle(title)
-            .setMultiChoiceItems(arrayOf("自动记忆 · 个人信息摘录保存在东京，可查看和删除",
+            .setMultiChoiceItems(arrayOf("自动记忆与时间线 · 整理承诺、纪要和待办",
                 "多项委托 · 最多 6 项，30 分钟或 300 次采样，断线暂停。声音委托需开主动建议",
-                "主动建议 · 结合环境声、画面和计划提醒。最多 60 次判断，声音分类另计",
+                "主动建议 · 环境声、场景和临期承诺。最多 60 次判断，声音分类另计",
                 "节省用量 · 场景采样间隔从 8 秒延长到 22 秒"),choices) { _,i,on -> choices[i]=on }
             .setPositiveButton("启用助理") { _,_ -> save(consentFlags(choices[0],choices[1],choices[2],choices[3])); done() }
             .setNegativeButton("仅普通问答") { _,_ -> save(0); done() }
@@ -111,11 +113,13 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
             stop()
             permissions(address()) { note.text="授权已更新，下次对话生效" }
         }
+        var timeline = false
         fun list() {
             if (send==null) { memories.text="请在已开启助理的 AI 对话中查看"; return }
-            transmit("list") { put("offset",offset) }
+            transmit(if(timeline) "timeline" else "list") { put("offset",offset) }
         }
-        action("查看记忆") { offset=0; list() }
+        action("查看时间线") { timeline=true; offset=0; list() }
+        action("查看记忆") { timeline=false; offset=0; list() }
         panel.addView(memories)
         action("下一页") { offset+=12; list() }
         action("删除记忆") {
@@ -156,7 +160,8 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
             .header("X-Vision-Insight",insightMode(flags))
             .header("X-Vision-Acoustic",soundFlag(flags))
             .header("X-Vision-Observe",memoryFlag(flags and 4 != 0))
-            .header("X-Vision-Memory",memoryFlag(flags and 2 != 0)).build()
+            .header("X-Vision-Memory",timelineFlag(flags))
+            .header("X-Vision-Timeline",timelineFlag(flags)).build()
     }
 
     fun connect(sender: (String) -> Boolean, playing: () -> Boolean, silencer: (Boolean) -> Unit, isolated: () -> Boolean) {

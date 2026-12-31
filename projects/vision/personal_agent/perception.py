@@ -115,12 +115,22 @@ class Perception:
     @property
     def guarding(self):
         return self.listening or bool(
-            getattr(self.voice, "goals", None) and self.voice.camera and self.ear and not self.voice.closed
+            (
+                getattr(self.voice, "goals", None)
+                and self.voice.camera
+                or getattr(self.voice, "timeline", None)
+                and self.voice.timeline.enabled
+            )
+            and self.ear
+            and not self.voice.closed
         )
 
     def ack(self, event):
         if not self.pending or event != self.pending or time.monotonic() > self.deadline:
             return False
+        t = getattr(self.voice, "timeline", None)
+        if t:
+            t.confirmed(event)
         self.pending = ""
         return True
 
@@ -137,6 +147,7 @@ class Perception:
     def hearing(self):
         return (
             self.voice.responding
+            or getattr(self.voice, "speaking", False)
             or (self.voice.turn and not self.voice.turn.done())
             or time.monotonic() < self.busy_until
             or time.monotonic() - self.last_sound < 1
@@ -213,12 +224,16 @@ class Perception:
             return
         mem = self.voice.memory
         refs = mem.store.candidates(sound + " " + self.scene) if mem.enabled else {}
+        t = getattr(self.voice, "timeline", None)
+        if t and t.enabled:
+            active = t.active()
+            refs = {i: r for i, r in refs.items() if i in active}
         goals = [
             [r["id"], r["kind"], r["topic"], r["fact"]]
             for r in refs.values()
             if r["kind"] in ("计划", "承诺") and 0 <= time.time() - r["created"] <= 3600
         ]
-        if self.current and self.current[2] == "fact" and time.monotonic() - self.current[0] < 90:
+        if not t and self.current and self.current[2] == "fact" and time.monotonic() - self.current[0] < 90:
             goals.append([0, "近期自述", "当前", self.current[1]])
         if not goals:
             return
@@ -275,9 +290,20 @@ class Perception:
             or not self.free()
         ):
             return
-        if not self.current and (not self.voice.memory.enabled or not self.voice.memory.store.rows(limit=1)):
+        t = getattr(self.voice, "timeline", None)
+        if t and t.enabled:
+            if getattr(self.voice, "speaking", False) or self.pending:
+                return
+            items = t.active()
+            if not items:
+                self.last = now
+                return
+        elif not self.current and (
+            not self.voice.memory.enabled or not self.voice.memory.store.rows(limit=1)
+        ):
             return
         epoch = self.epoch
+        turn = getattr(self.voice, "serial", 0)
         sample, image = await asyncio.to_thread(prepare, frame[2])
         stable = not changed(self.prev, sample)
         self.prev = sample
@@ -291,7 +317,10 @@ class Perception:
             return
         self.last = now
         self.processed += 1
-        result, ids = await self.infer("scene", image)
+        if t and t.enabled:
+            result, ids = await t.moment(image, items, "场景变化")
+        else:
+            result, ids = await self.infer("scene", image)
         if epoch != self.epoch or not self.free() or time.monotonic() - now > 6:
             return
         current = self.voice.frame
@@ -300,6 +329,11 @@ class Perception:
         check, _ = await asyncio.to_thread(prepare, current[2])
         if changed(check, sample) or not self.free() or epoch != self.epoch:
             return
+        if turn != getattr(self.voice, "serial", 0):
+            return
+        if t and t.enabled:
+            latest = t.active()
+            ids = {key for key in ids if latest.get(key) == items[key]}
         self.last_scene = sample
         result["id"] = plan_id(result.get("id"))
         summary = str(result.get("scene", ""))[:32]
@@ -333,6 +367,9 @@ class Perception:
         self.times[key] = self.last_spoken = now
         self.deadline = now + 28
         self.pending = uuid.uuid4().hex
+        t = getattr(self.voice, "timeline", None)
+        if t and t.enabled:
+            t.receipt = (self.pending, key, t.active().get(key, {}).get("token") if key < 0 else None)
         await self.voice.session.emit(
             "tip",
             event=self.pending,
@@ -346,6 +383,11 @@ class Perception:
         while self.interval and not self.voice.closed and self.processed < 60:
             await asyncio.sleep(0.65)
             try:
+                if self.pending and time.monotonic() > self.deadline:
+                    self.pending = ""
+                t = getattr(self.voice, "timeline", None)
+                if t and t.enabled:
+                    await t.due()
                 await self.consider()
             except Exception as e:
                 self.last = time.monotonic()

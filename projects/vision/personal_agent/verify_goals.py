@@ -70,7 +70,7 @@ class Client(Phone):
 
 
 @asynccontextmanager
-async def phone(key, tips=False):
+async def phone(key, tips=False, timeline=False):
     p = Client()
     headers = {
         "Authorization": "Bearer " + os.environ["VISION_TOKEN"],
@@ -84,6 +84,8 @@ async def phone(key, tips=False):
             for k in ["PA", "Voice", "Observe", "Multimodal", "Memory", "Goals", "Notes-Offer"]
         }
     )
+    if timeline:
+        headers["X-Vision-Timeline"] = "1"
     async with connect(URL, proxy=None, additional_headers=headers) as p.ws:
         assert await asyncio.wait_for(p.ws.recv(), 12) == "ready"
         p.origin = time.monotonic()

@@ -114,6 +114,12 @@ class Session:
         msg = json.loads(packet[3:])
         op = msg["op"]
         row = self.row()
+        if self.voice and op == "timeline":
+            t = self.voice.timeline
+            offset = max(0, min(1200, int(msg.get("offset", 0))))
+            return await self.emit(
+                "memory", text=t.show(offset) if t and t.enabled else "请先开启私人时间线。"
+            )
         if self.voice and self.voice.goals and await self.voice.goals.control(msg):
             return
         if self.voice and op not in ("status", "ack", "cancel"):
@@ -469,6 +475,13 @@ async def main():
                         p = session.voice.perception
                         p.ear = p.ear or Ear(p)
                         session.voice.goals = Delegate(session.voice, state)
+                    if multimodal and enabled and ws.request.headers.get_all("X-Vision-Timeline") == ["1"]:
+                        from timeline import Timeline
+                        from acoustic import Ear
+
+                        session.voice.timeline = Timeline(session.voice, state)
+                        p = session.voice.perception
+                        p.ear = p.ear or Ear(p)
                     session.voice.perception.start()
                     await relay(ws, session.voice, session)
                 elif enabled:

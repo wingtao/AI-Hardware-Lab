@@ -68,6 +68,11 @@ class Facts:
             id INTEGER PRIMARY KEY AUTOINCREMENT, fact TEXT NOT NULL, key TEXT UNIQUE,
             topic TEXT, kind TEXT, source TEXT, created INTEGER, expires INTEGER)""")
         self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS followup(
+                id INTEGER PRIMARY KEY, due INTEGER, state TEXT DEFAULT '待办', ack INTEGER, offered INTEGER);
+            CREATE TRIGGER IF NOT EXISTS drop_followup AFTER DELETE ON facts BEGIN
+                DELETE FROM followup WHERE id=old.id;
+            END;
             CREATE TABLE IF NOT EXISTS terms(
                 term TEXT NOT NULL, id INTEGER NOT NULL, PRIMARY KEY(term,id)) WITHOUT ROWID;
             CREATE INDEX IF NOT EXISTS term_owner ON terms(id);
@@ -115,12 +120,29 @@ class Facts:
             )
         return list(self.db.execute("SELECT * FROM facts ORDER BY id DESC LIMIT ? OFFSET ?", (limit, offset)))
 
+    def current(self, rows):
+        now = int(self.clock())
+        inactive = {
+            x[0] for x in self.db.execute("SELECT id FROM followup WHERE state!='待办' OR due<=?", (now,))
+        }
+        return [
+            r
+            for r in rows
+            if r["id"] not in inactive
+            and not (
+                r["kind"] in ("承诺", "计划")
+                and re.search("今天|今晚", r["fact"])
+                and date(r["created"]) != date(now)
+            )
+        ]
+
     def candidates(self, query):
-        return {r["id"]: r for r in self.rows(query, 6) + self.rows(limit=5)}
+        return {r["id"]: r for r in self.current(self.rows(query, 6) + self.rows(limit=5))}
 
     def context(self, query=""):
         return [
-            f"{date(r['created'])} {r['kind']} · {r['fact']}" for r in self.rows(query, 6 if query else LIMIT)
+            f"{date(r['created'])} {r['kind']} · {r['fact']}"
+            for r in self.current(self.rows(query, 6 if query else LIMIT))
         ]
 
     def show(self, query="", offset=0):
