@@ -76,7 +76,7 @@ async def utter(p, k):
         await asyncio.sleep(0.08)
     await asyncio.sleep(1.45)
     print("turn", k, round(p.first - end, 3) if p.first else None, len(p.audio), events(p, pos))
-    if k in ("hello", "math", "why", "color", "object") and p.audio:
+    if k in ("hello", "math", "why", "color", "object", "ask") and p.audio:
         try:
             print(
                 "spoken", k, (await asyncio.to_thread(Runtime(Path.cwd()).transcribe, bytes(p.audio)))[:105]

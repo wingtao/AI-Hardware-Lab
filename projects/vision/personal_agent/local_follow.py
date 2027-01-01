@@ -174,3 +174,39 @@ class LocalFollow:
             self.previous = rows
             return [row["id"] for row in rows if row["id"] not in previous]
         return []
+
+
+# Only substitute a clock in an existing literal. Do not turn a new ASR label into the task.
+STAMP = re.compile(f"(?:{DAY})?{CLOCK}|[零一二两三四五六七八九十0-9]{{1,3}}分钟(?:之内|以?内|以后|后)")
+
+
+def subject(text):
+    raw = EDIT.split(text, 1)[0]
+    return re.sub(
+        r"^(?:请|把|将|帮我|给我|我想)+|(?:这件事|这件事情|的时间|的提醒|这个安排|的安排|时间|这项任务)+$",
+        "",
+        norm(raw),
+    )
+
+
+def matches(label, fact):
+    body = norm(STAMP.sub("", re.sub("^" + PROMISED, "", fact)))
+    if not 2 <= len(label) <= 32 or re.search("这件|那个|这个|原来|提醒|事情|安排|任务|一下", label):
+        return False
+    if label in body:
+        return True
+    # A short verb-object label can also name a 把-object-verb phrase.
+    return bool(re.search("把" + re.escape(label[1:] + label[0]), body))
+
+
+def revised_quote(items, key, text):
+    label = subject(text)
+    selected = [x for x in items if matches(label, x["text"])]
+    if len(selected) != 1 or selected[0]["id"] != str(key):
+        return None
+    original = selected[0]["text"]
+    times = list(STAMP.finditer(original))
+    new = EDIT.split(text, 1)[-1].strip(" ，,。！! ")
+    if len(times) != 1 or not STAMP.fullmatch(new):
+        return None
+    return STAMP.sub(lambda _: new, original, count=1)

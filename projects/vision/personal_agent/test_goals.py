@@ -244,3 +244,26 @@ class Observer(unittest.IsolatedAsyncioTestCase):
         for g in d.active:
             await d.act(g, "桌面物品", d.guard())
         self.assertEqual([["上海 sim"], []], [c.kwargs["工作纪要"] for c in d.infer.call_args_list])
+
+
+class LiteralTest(unittest.TestCase):
+    def test_strictly_reviewed_once_only(self):
+        from goals import literal_reminder
+
+        item = plan(
+            "背包", intent="看到背包就提醒我拉好拉链", actions=["speak"], limit=1, count=0, reviewed=True
+        )
+        self.assertEqual("看到背包了，记得拉好拉链。", literal_reminder(item, "hit"))
+        for fields in [
+            dict(actions=["note"]),
+            dict(reviewed=False),
+            dict(count=1),
+            dict(limit=2),
+            dict(source="sound"),
+            dict(stop_when="天黑"),
+            dict(minutes="会议"),
+            dict(intent="看到背包提醒我什么颜色"),
+            dict(check=1),
+        ]:
+            self.assertIsNone(literal_reminder({**item, **fields}, "hit"))
+        self.assertIsNone(literal_reminder(item, "end"))

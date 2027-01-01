@@ -11,7 +11,16 @@ from realtime import Realtime
 from semantic import Router, prompt
 from minutes import invitation
 from perception import Perception
-from local_follow import calendar_time, eligible, EDIT, separate_promises, repaired_time
+from local_follow import (
+    PROMISE,
+    revised_quote,
+    matches,
+    calendar_time,
+    eligible,
+    EDIT,
+    separate_promises,
+    repaired_time,
+)
 
 TOOLS = [
     {
@@ -55,6 +64,9 @@ SENSITIVE = re.compile(
 )
 
 
+PERSONAL_RECALL = re.compile(
+    r"(?:我|之前|上次|刚才).{0,10}(?:答应|承诺|约好|保证|说过|交代).{0,22}(?:什么|哪|几|谁|何时|[吗呢？?])|(?:之后|以后|完了?).{0,12}(?:还要|还有|接着|下一步)"
+)
 PERSONAL_TIME = re.compile("我(?:什么时候|哪天|几点|何时|啥时候)")
 
 
@@ -62,6 +74,7 @@ def simple_question(text):
     return bool(
         len(text) <= 64
         and not PERSONAL_TIME.search(text)
+        and not PERSONAL_RECALL.search(text)
         and not re.search(
             "记|提醒|通知|帮我|忘|关闭|停止|取消|不要|留意|任务|待办|承诺|保存|删除|发给|发送|答应|计划|刚才|之前|昨天|我的|之后|以后|后来|最后|做完|还有|最终|会上|分配|交完|送完|说定|我说|会议|工作|旁听|授权|隐私|例子|假如|如果|他说|她说|台词|模仿|转述|叫我|录音|指令|委托|以后|下次|我喜欢|我想|我在|我有|我会|我准备|我打算|我明天|明天我",
             text,
@@ -472,7 +485,9 @@ class Natural(Realtime):
                 if self.closed or seq != self.serial or epoch != self.control_epoch or not t.enabled:
                     return
                 if confirmed(drafts, verdict.get("calls")):
-                    decision = await self.goals.command([("delegate", dict(plans=drafts))], text)
+                    decision = await self.goals.command(
+                        [("delegate", dict(plans=drafts))], text, reviewed=True
+                    )
                 else:
                     decision = {
                         "op": "private",
@@ -489,8 +504,43 @@ class Natural(Realtime):
                     decision = {}
                 if refs:
                     rows.update({r["id"]: r for r in mem.store.rows(limit=60) if f"F{r['id']}" in refs})
+                if (
+                    request["mode"] == "reflect"
+                    and self.follow
+                    and decision.get("op") == "fact"
+                    and type(decision.get("id")) is int
+                    and decision["id"] in rows
+                    and self.follow.owns(decision["id"])
+                    and not EDIT.search(text)
+                    and PROMISE.match(text)
+                    and eligible(text)
+                    and calendar_time(text, int(time.time()))
+                ):
+                    # A second judgement can only confirm an independent, literal new commitment.
+                    check = await self.decide(
+                        {
+                            **request,
+                            "复核": "原事项不允许修改。仅当新句明确独立、对象与时刻均不同，且完整日期和动作均来自本轮时输出新的承诺 id=0。没有把握用 chat。",
+                        }
+                    )
+                    if self.closed or seq != self.serial or epoch != self.control_epoch or not t.enabled:
+                        return
+                    if (
+                        check.get("op") == "fact"
+                        and check.get("kind") == "承诺"
+                        and check.get("id") == 0
+                        and isinstance(check.get("quote"), str)
+                        and norm(check["quote"]) == norm(text)
+                    ):
+                        decision = check
                 if request["mode"] == "reflect" and decision.get("op") == "chat":
                     decision = t.completion(text, refs) or decision
+                if (
+                    request["mode"] == "reflect"
+                    and PERSONAL_RECALL.search(text)
+                    and decision.get("op") not in ("history", "progress")
+                ):
+                    decision = {"op": "history", "refs": [], "pending": False}
                 if request["mode"] == "reflect" and decision.get("op") == "progress":
                     ids = decision.get("ids")
                     known = {g["id"] for g in request.get("委托", [])}
@@ -608,8 +658,23 @@ class Natural(Realtime):
                     "native" if self.proposal else "transcript",
                     flush=True,
                 )
+            if (
+                self.follow
+                and self.timeline
+                and self.timeline.enabled
+                and EDIT.search(text)
+                and re.search("点|分钟|小时", text)
+                and op in ("fact", "chat", "recall")
+                and not revised_quote(self.follow.items(), decision.get("id"), text)
+            ):
+                reply = await self.clarify_revision(text)
+                if self.closed or seq != self.serial or epoch != self.control_epoch:
+                    return
+                op, decision = "private", {"op": "private", "reply": reply}
             self.perception.turn(text, op)
             reply, reset = await self.commit(op, decision, text, rows)
+            if self.perception.ear:
+                self.perception.ear.onset_clip = None
             required = []
             if self.follow and op in ("fact", "private", "forget", "memory_off"):
                 added = await self.follow.sync()
@@ -634,6 +699,27 @@ class Natural(Realtime):
             if seq == self.serial and not self.closed:
                 await self.release(False)
                 await self.say("刚才的请求没有确认，请稍后再试。")
+
+    async def clarify_revision(self, text):
+        # The independent onset can suggest a clarification, never grant an edit.
+        ear = self.perception.ear
+        generic = "没确认要改哪一项，原安排没动。请说完整事项和新时间。"
+        clip = getattr(ear, "onset_clip", None)
+        if not clip or not eligible(text, True):
+            return generic
+        try:
+            heard = await asyncio.wait_for(asyncio.to_thread(self.session.runtime.transcribe, clip), 2)
+        except Exception:
+            return generic
+        if not isinstance(heard, str) or BLOCK.search(heard) or SENSITIVE.search(heard):
+            return generic
+        label = re.split("这件|的时间|提前|改到|推迟|换到|挪到", norm(heard), 1)[0]
+        if not self.follow or not self.timeline or not self.timeline.enabled:
+            return generic
+        options = [row for row in self.follow.items() if matches(label, row["text"])]
+        if len(options) != 1 or not re.fullmatch("[一-鿿]{2,10}", label):
+            return generic
+        return f"你指的是{label}吗？原安排没动，请重说完整事项和新时间。"
 
     async def commit(self, op, d, text, rows):
         s = self.session
@@ -690,6 +776,8 @@ class Natural(Realtime):
                 return "没找到明确对应的记录，没有删除。", False
             return "已经忘掉了。", True
         if op == "fact":
+            if self.follow and old and self.follow.owns(key) and not EDIT.search(text):
+                return "原提醒保留。请说出事项和要改到的时间。", False
             if editing and (not old or not self.follow.owns(key) or not eligible(text, True)):
                 return "没有找到能安全改期的原定提醒，未作改动。", False
             quote = str(d.get("quote", "")).strip(" ，。！.")
@@ -737,6 +825,11 @@ class Natural(Realtime):
             if self.follow and (kind in ("承诺", "计划") or revision) and eligible(text, revision):
                 kind = "承诺"
                 quote = text.strip(" ，。！.")
+            if revision:
+                quote = revised_quote(self.follow.items(), key, text)
+                if not quote:
+                    return "没有唯一匹配的事项，原提醒保留。请把事项和新时间一起说。", False
+                topic = old["topic"]
             saved = mem.store.add(quote, topic, kind, "语音", key, semantic=True)
             scheduled = None
             if saved:
@@ -756,8 +849,12 @@ class Natural(Realtime):
                     return "记下了原话，但没确认时间，没有设置定时提醒。", bool(old)
                 if old:
                     return "好的，已经改过来了。", True
+                if self.timeline and self.timeline.enabled and kind in ("承诺", "计划"):
+                    return "记下了你的" + kind + "。", False
             if self.follow and kind == "承诺" and re.search("点|分钟|小时", text):
                 return "没有新增定时提醒，请核对已有记录。", False
+            if self.timeline and self.timeline.enabled and kind in ("计划", "承诺"):
+                return "这次没有新增记录。", False
             return None, False
         return "这次没有更改。", False
 

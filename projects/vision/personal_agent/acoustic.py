@@ -104,6 +104,7 @@ class Ear:
         self.generation = 0
         self.jobs = set()
         self.speaking = False
+        self.onset_clip = None
         self.guard = None
         self.samples = self.turns = 0
         self.tail = 0
@@ -120,6 +121,7 @@ class Ear:
         if clear:
             self.buf.clear()
         self.onset = None
+        self.onset_clip = None
         self.guard = None
         self.speaking = False
         for task in self.jobs:
@@ -178,7 +180,15 @@ class Ear:
         if self.turns >= 80:
             return
         self.turns += 1
+        follow = getattr(self.p.voice, "follow", None)
+        if follow and follow.previous:
+            self.onset_clip = clip
+            asyncio.get_running_loop().call_later(9, self.expire_clip, self.generation)
         self.guard = self.spawn(self.inspect(clip, now, self.generation, True))
+
+    def expire_clip(self, generation):
+        if generation == self.generation:
+            self.onset_clip = None
 
     async def inspect(self, clip, now, epoch, turn):
         try:

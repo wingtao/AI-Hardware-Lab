@@ -291,3 +291,64 @@ class FollowTests(IsolatedAsyncioTestCase):
             self.assertIn("没有", reply)
             self.assertFalse(reset)
             self.assertEqual(before, self.local.items())
+
+    async def test_short_edit_must_preserve_full_original_subject(self):
+        await self.fact("我约好后天上午九点把报告带到前台")
+        [item] = self.local.items()
+        for bad in ["带抱这件事提前到明天下午两点", "把报告弄丢了", "那个提前到明天下午两点"]:
+            _, changed = await self.fact(bad, int(item["id"]))
+            self.assertFalse(changed)
+            self.assertEqual(self.local.items(), [item])
+        _, changed = await self.fact("带报告这件事提前到明天下午两点", int(item["id"]))
+        self.assertTrue(changed)
+        self.assertEqual(self.local.items()[0]["text"], "我约好明天下午两点把报告带到前台")
+
+    async def test_two_matching_items_reject_even_model_selected_id(self):
+        await self.fact("我答应明天上午九点交报告")
+        await self.fact("我答应后天上午九点交报告")
+        items = self.local.items()
+        self.assertEqual(len(items), 2)
+        _, changed = await self.fact("交报告改到明天下午三点", int(items[0]["id"]))
+        self.assertFalse(changed)
+        self.assertEqual(self.local.items(), items)
+
+    async def test_retry_audio_only_suggests_never_writes(self):
+        await self.fact("我答应明天上午九点交报告")
+        before = self.local.items()
+        self.v.perception = SimpleNamespace(ear=SimpleNamespace(onset_clip=b"synthetic"))
+        self.v.session.runtime = SimpleNamespace(transcribe=lambda _: "交报告这件")
+        reply = await Natural.clarify_revision(self.v, "叫抱告这件事提前到明天下午两点")
+        self.assertIn("交报告吗", reply)
+        self.assertEqual(before, self.local.items())
+
+    async def test_spoken_final_time(self):
+        await self.fact("我保证明天上午八点交报告，不对，是上午十点交报告")
+        refs = self.t.context("报告")
+        reply = self.t.history(dict(refs=list(refs)), refs, "最后几点交报告？")
+        self.assertIn("10点交报告", reply)
+        self.assertNotIn("八点", reply)
+
+    async def test_history_scope(self):
+        await self.fact("我答应今天出门之前把报告带到车站")
+        refs = self.t.context("报告")
+        self.assertIn("报告", self.t.history(dict(refs=[]), refs, "今天我答应过要带什么去候车室？"))
+        await self.fact("交完报告之后，我还答应核对账单")
+        refs = self.t.context("报告")
+        reply = self.t.history(dict(refs=list(refs)), refs, "提交文件以后我还要干什么？")
+        self.assertIn("核对账单", reply)
+        self.assertNotIn("报告", reply)
+
+    async def test_user_remains_owner_of_followup(self):
+        reply, _ = await self.fact("签收快件之后，我还答应核对报告")
+        self.assertIn("你的承诺", reply)
+        self.assertNotIn("我会", reply)
+        self.assertFalse(self.local.items())
+
+    async def test_distinct_items_are_not_automatically_replacements(self):
+        await self.fact("我约好明天上午九点交研究报告")
+        await self.fact("我约好后天下午两点交学习报告")
+        items = self.local.items()
+        self.assertEqual(2, len(items))
+        _, changed = await self.fact("报告的时间改到明天下午两点", int(items[0]["id"]))
+        self.assertFalse(changed)
+        self.assertEqual(items, self.local.items())

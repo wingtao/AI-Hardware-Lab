@@ -86,7 +86,7 @@ class Ledger:
         self.pause()
         self.db.close()
 
-    def grant(self, plans, text, audio):
+    def grant(self, plans, text, audio, *, reviewed=False):
         if not isinstance(plans, list) or not 1 <= len(plans) <= MAX_OPEN or UNSAFE.search(text):
             raise ValueError("scope")
         data = copy.deepcopy(self.data)
@@ -186,6 +186,7 @@ class Ledger:
                 source=p["source"],
                 minutes=query,
                 check=0,
+                reviewed=reviewed and not old,
             )
             if seconds:
                 g["until"] = now + seconds
@@ -321,6 +322,35 @@ class Ledger:
         return False
 
 
+def literal_reminder(g, kind):
+    """Deliver only a literal, reviewed one-shot reminder after the normal fresh vision check."""
+    if (
+        kind != "hit"
+        or not g.get("reviewed")
+        or g["source"] != "vision"
+        or g["limit"] != 1
+        or g["count"]
+        or g["actions"] != ["speak"]
+        or g.get("minutes")
+        or g.get("stop_when")
+        or g.get("check")
+    ):
+        return None
+    m = re.fullmatch(
+        r"(?:看到|看见)" + re.escape(g["target"]) + r"(?:的时候|时)?[，, ]*(?:就)?提醒我([一-鿿]{0,18})",
+        g["intent"],
+    )
+    if not m or re.search(
+        "什么|怎么|哪个|哪里|多少|是否|告诉|查询|检查一下有没有|如果|需要|然后|不要|问题|纪要|判断|找出|说出|颜色|形状|结果",
+        m[1],
+    ):
+        return None
+    msg = "看到" + g["target"] + "了" + ("，记得" + m[1] if m[1] else "") + "。"
+    if RISK.search(msg) or UNSAFE.search(msg) or BLOCK.search(msg):
+        return None
+    return clean(msg, 80)
+
+
 class Delegate:
     def __init__(self, voice, root):
         self.v = voice
@@ -370,7 +400,7 @@ class Delegate:
         plans = self.book.plans
         return keyset([g for g in plans if g["state"] in ("active", "paused") or g in plans[-8:]])
 
-    async def command(self, calls, text):
+    async def command(self, calls, text, *, reviewed=False):
         self.invalidate()
         try:
             if not calls:
@@ -379,7 +409,7 @@ class Delegate:
                 plans = [p for name, args in calls for p in args["plans"]]
                 if self.samples >= 300:
                     return {"op": "private", "reply": "本次采样已达上限，已暂停。"}
-                reply = self.book.grant(plans, text, self.v.perception.listening)
+                reply = self.book.grant(plans, text, self.v.perception.listening, reviewed=reviewed)
                 t = getattr(self.v, "timeline", None)
                 if t and t.enabled:
                     ids = [p["id"] for p in plans]
@@ -506,7 +536,10 @@ class Delegate:
         if not scope and kind == "hit":
             scope = {"note"}
         steps = {}
-        if scope:
+        if literal := literal_reminder(g, kind):
+            steps["speak"] = literal
+            print("goal_ms literal", 0, flush=True)
+        elif scope:
             query = g["condition"] + " " + g["intent"]
             refs = self.v.memory.store.candidates(query) if self.v.memory.enabled else {}
             notes = []

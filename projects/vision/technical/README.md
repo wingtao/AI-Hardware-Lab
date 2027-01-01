@@ -1,5 +1,7 @@
 # 随身视觉 AI 助手 · 技术架构与选型
 
+[0.18 语音改期和视觉执行](semantics.md)包含安全边界、手机验收、复跑与回退。
+
 [0.17 多轮语音及离线提醒](boundaries.md)说明分项核对、校正截止时间和省流场景复检。
 
 [安装与联调手册](setup.md) · [硬件选型](hardware.md) · [需求](../requirements/README.md) · [进度](../progress/README.md)
