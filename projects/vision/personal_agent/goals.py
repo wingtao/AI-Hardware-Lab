@@ -12,7 +12,7 @@ import uuid
 from goal_tools import ACTIONS
 from memory import BLOCK, ZONE, norm
 from minutes import PrivateArchive
-from perception import prepare, strong, RISK
+from perception import prepare, strong, RISK, changed
 
 LABEL = dict(note="记录", todo="待办", speak="提醒", summary="汇总", check="复查")
 STATUS = dict(active="进行中", paused="暂停", done="已结束", cancelled="已取消", expired="到期")
@@ -308,6 +308,9 @@ class Delegate:
         self.v = voice
         self.book = Ledger(root, voice.session.owner)
         self.absence = {}
+        self.previous_sample = None
+        self.previous_jpeg = None
+        self.sample_start = -1000
         self.version = 0
         self.queue = []
         self.pending = None
@@ -322,6 +325,8 @@ class Delegate:
 
     def invalidate(self):
         self.version += 1
+        self.previous_sample = None
+        self.previous_jpeg = None
         self.absence.clear()
 
     def pause_sounds(self):
@@ -616,6 +621,19 @@ class Delegate:
                 self.book.save(data)
                 return
 
+    def should_sample(self, now, sample, jpeg, plans):
+        elapsed = now - self.sample_start
+        if self.previous_sample is None or any(0 < g["check"] <= time.time() for g in plans):
+            return True
+        if elapsed < 1.0:
+            return False
+        if changed(self.previous_sample, sample):
+            return True
+        # Skip only byte-identical repeats. Never reuse a hit as fresh evidence.
+        if jpeg == self.previous_jpeg and not any(self.absence.get(g["id"]) == 1 for g in plans):
+            return elapsed >= 5
+        return elapsed >= 2.2
+
     async def tick(self):
         now = time.time()
         if self.pending and now - self.pending["time"] >= 30:
@@ -658,8 +676,14 @@ class Delegate:
             and any(g["source"] == "vision" for g in self.active)
         ):
             self.last_frame = frame[0]
-            _, image = await asyncio.to_thread(prepare, frame[2])
-            await self.sample("vision", image)
+            epoch = self.guard()
+            sample, image = await asyncio.to_thread(prepare, frame[2])
+            now = time.monotonic()
+            if self.valid(epoch) and self.should_sample(now, sample, frame[2], self.active):
+                self.previous_sample, self.previous_jpeg = sample, frame[2]
+                self.sample_start = now
+                print("goal_ms frame_age", round((now - frame[1]) * 1000), flush=True)
+                await self.sample("vision", image)
 
     async def run(self):
         while not self.v.closed:
@@ -669,5 +693,5 @@ class Delegate:
             except Exception as ex:
                 print("goal_error", type(ex).__name__, flush=True)
             await asyncio.sleep(
-                max(0.25, (2.2 if self.active and not self.queue else 0.6) - (time.monotonic() - start))
+                max(0.04, (0.20 if self.active or self.queue else 0.45) - (time.monotonic() - start))
             )

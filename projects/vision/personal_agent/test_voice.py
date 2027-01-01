@@ -82,6 +82,21 @@ class TestVoice(unittest.IsolatedAsyncioTestCase):
         await self.voice.watch("watch", dict(target="橘子"), "苹果在哪")
         self.assertIsNone(self.session.row())
 
+    async def test_edit_resets_vendor_context_only_and_delete_discards_worker(self):
+        self.voice.refresh = AsyncMock()
+        self.voice.router.close = AsyncMock()
+        self.voice.start = lambda: None
+        await self.voice.reset(erase=False)
+        self.voice.refresh.assert_awaited_once_with(True)
+        self.voice.router.close.assert_not_called()
+        await self.voice.reset()
+        self.voice.router.close.assert_awaited_once()
+
+    async def test_hangup_does_not_wait_for_spare(self):
+        self.voice.warmup = asyncio.create_task(asyncio.sleep(60))
+        await asyncio.wait_for(self.voice.close(), 1)
+        self.assertTrue(self.voice.warmup.cancelled())
+
     async def test_no_leak_before_approval(self):
         self.voice.router.infer = AsyncMock(return_value=dict(op="watch", target="帽子"))
         await self.voice.event(dict(type="response.audio.delta", delta="YQ=="))

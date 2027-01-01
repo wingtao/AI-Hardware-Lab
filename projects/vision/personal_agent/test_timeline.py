@@ -25,6 +25,7 @@ class TimelineTests(IsolatedAsyncioTestCase):
             responding=False,
             turn=None,
             goals=None,
+            follow=None,
             serial=1,
             router=SimpleNamespace(lock=SimpleNamespace(locked=lambda: False)),
             memory=SimpleNamespace(enabled=True, store=self.store),

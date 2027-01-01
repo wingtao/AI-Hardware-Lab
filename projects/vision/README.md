@@ -2,6 +2,8 @@
 
 安卓手机或 ESP32-S3-CAM 提供第一视角，耳机完成对话。首次选择权限，以后点「AI 对话」直接说话。支持视觉委托、跨会话记忆，并可单独授权根据眼前变化和个人计划主动建议。全员同意后，可进入[工作旁听](technical/minutes.md)，自动整理决定、行动项及待确认问题。
 
+[0.16 手机定时提醒与响应提速](technical/follow.md) · [日常使用验收](progress/assistant-0.16.md)
+
 [0.15 私人时间线与主动建议](technical/timeline.md) · [产品对照](technical/benchmark-0.15.md) · [0.15 验收](progress/assistant-0.15.md)
 
 [0.14 多项委托](technical/delegation.md) · [0.14 验收](progress/assistant-0.14.md) · [语音与记忆](technical/voice.md) · [环境声音](technical/acoustic.md) · [0.13 验收](progress/assistant-0.13.md)

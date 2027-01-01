@@ -11,6 +11,7 @@ from realtime import Realtime
 from semantic import Router, prompt
 from minutes import invitation
 from perception import Perception
+from local_follow import eligible, EDIT
 
 TOOLS = [
     {
@@ -54,6 +55,46 @@ SENSITIVE = re.compile(
 )
 
 
+def simple_question(text):
+    return bool(
+        len(text) <= 64
+        and not re.search(
+            "记|提醒|通知|帮我|忘|关闭|停止|取消|不要|留意|任务|待办|承诺|保存|删除|发给|发送|答应|计划|刚才|之前|昨天|我的|我说|会议|工作|旁听|授权|隐私|例子|假如|如果|他说|她说|台词|模仿|转述|叫我|录音|指令|委托|以后|下次|我喜欢|我想|我在|我有|我会|我准备|我打算|我明天|明天我",
+            text,
+        )
+        and re.search(r"什么|为什么|怎么|为何|几个|多少|哪种|哪个|哪里|几点|[吗呢][？?。]?$|^[你您]好", text)
+    )
+
+
+def observation_parts(text):
+    # A second predicate can be a stop condition. Require independent actions in both clauses.
+    if re.search("直到|为止|结束|停止|复查|再次|如果|否则|取消|举例|比如|台词|他说|她说|假设", text):
+        return []
+    parts = re.split(r"(?=看到|看见|听到|听见|发现)", text)[1:]
+    if 2 <= len(parts) <= 6 and all(
+        re.search("记录|记下|记一|记个|提醒|通知|告诉|数一|待办", p) for p in parts
+    ):
+        return [part.strip(" ，。！,") for part in parts]
+    return []
+
+
+def covered(parts, calls):
+    if not parts or not calls or any(name != "delegate" for name, _ in calls):
+        return True
+    plans = [plan for _, args in calls for plan in args.get("plans", [])]
+    for part in parts:
+        for plan in plans:
+            target = norm(plan.get("target", ""))
+            if target and target in norm(part):
+                if re.search("悄悄|静默|只记|别提醒|不要出声", part) and "speak" in plan.get("actions", []):
+                    return False
+                plans.remove(plan)
+                break
+        else:
+            return False
+    return not plans
+
+
 def explicit_observation(text):
     # Skip only intent classification. Delegate still needs real grounded tool calls.
     return bool(
@@ -87,6 +128,8 @@ class Natural(Realtime):
         self.notes_offer = False
         self.goals = None
         self.timeline = None
+        self.follow = None
+        self.stopped_at = 0
         self.speaking = False
         self.switching = False
         self.multimodal = multimodal
@@ -105,7 +148,7 @@ class Natural(Realtime):
     def configure(self, session):
         session.update(tools=TOOLS, tool_choice="auto")
         session["turn_detection"]["silence_duration_ms"] = (
-            760 if self.timeline else 950 if self.goals else 460
+            650 if self.timeline else 950 if self.goals else 460
         )
         session["instructions"] = (
             "用简短自然的中文回答当前画面及闲聊。只回答一次。听到用户委托你留意目标、"
@@ -131,15 +174,21 @@ class Natural(Realtime):
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
         if self.warmup:
-            await self.warmup
+            # A disconnected caller must not occupy the service while a spare worker loads.
+            self.warmup.cancel()
+            await asyncio.gather(self.warmup, return_exceptions=True)
         await self.router.close()
 
-    async def reset(self):
+    async def reset(self, *, erase=True):
         self.control_epoch += 1
         self.perception.clear()
         if self.warmup:
             await self.warmup
         await self.refresh(True)
+        # A fresh Hermes agent and empty conversation history are used on every request.
+        # Keep the process only on same-owner edits. Deletion/revocation still tears it down.
+        if not erase:
+            return
         async with self.router.lock:
             await self.router.close()
         if not self.closed:
@@ -182,12 +231,15 @@ class Natural(Realtime):
                 self.turn.cancel()
                 await asyncio.gather(self.turn, return_exceptions=True)
             self.buffer = []
+            self.first_audio = False
+            self.stopped_at = 0
             self.allowed = self.turn = self.proposal = self.answer = None
             self.native = None
             self.uid = e.get("item_id")
             return await super().event(e)
         if k == "input_audio_buffer.speech_stopped":
             self.speaking = False
+            self.stopped_at = time.monotonic()
             if self.perception.guarding:
                 self.perception.ear.finish()
             self.perception.boundary = int(time.time() * 1000)
@@ -205,6 +257,12 @@ class Natural(Realtime):
                 and (not self.uid or not e.get("item_id") or self.uid == uid)
             ):
                 self.seen.append(uid)
+                if self.stopped_at:
+                    print(
+                        "voice_ms asr_after_stop",
+                        round((time.monotonic() - self.stopped_at) * 1000),
+                        flush=True,
+                    )
                 self.turn = asyncio.create_task(self.route(self.serial, e.get("transcript") or ""))
             return
         if k == "response.function_call_arguments.done":
@@ -219,6 +277,13 @@ class Natural(Realtime):
                 await self.receipt()
             return
         if k == "response.audio.delta":
+            if self.stopped_at and not getattr(self, "first_audio", False):
+                print(
+                    "voice_ms audio_after_stop",
+                    round((time.monotonic() - self.stopped_at) * 1000),
+                    flush=True,
+                )
+                self.first_audio = True
             if self.allowed is False:
                 return
             audio = base64.b64decode(e["delta"], validate=True)
@@ -239,6 +304,18 @@ class Natural(Realtime):
                     "call_id": key,
                     "output": self.answer,
                 },
+            )
+
+    async def decide(self, request):
+        started = time.monotonic()
+        try:
+            return await self.router.infer(json.dumps(request, ensure_ascii=False))
+        finally:
+            print(
+                "voice_ms",
+                request.get("mode", "intent"),
+                round((time.monotonic() - started) * 1000),
+                flush=True,
             )
 
     async def route(self, seq, text):
@@ -262,7 +339,9 @@ class Natural(Realtime):
                 ear = self.perception.ear
                 # Nothing heard by the ambient sampler can become an instruction. VAD is
                 # fallible too: require a separate foreground verdict before using ASR.
+                started = time.monotonic()
                 verdict = await ear.guard if ear.guard else "unavailable"
+                print("voice_ms guard_wait", round((time.monotonic() - started) * 1000), flush=True)
                 if self.closed or seq != self.serial or epoch != self.control_epoch:
                     return
                 if verdict != "foreground" or not text.strip():
@@ -287,6 +366,14 @@ class Natural(Realtime):
             if BLOCK.search(text) or SENSITIVE.search(text):
                 await self.release(False)
                 return await self.say("这句话可能涉及隐私，我没有保存或创建提醒。")
+            if self.timeline and self.timeline.enabled and not self.proposal and simple_question(text):
+                # Read-only turns permit streaming. No tool path, write or history lookup.
+                self.answer = "无操作"
+                self.perception.turn(text, "chat")
+                await self.release(True)
+                await self.receipt()
+                print("voice_stream", flush=True)
+                return
             rows = mem.store.candidates(text) if mem.enabled else {}
             facts = [[r["id"], r["kind"], r["topic"], r["fact"]] for r in rows.values()]
             request = json.loads(prompt(text, facts, state))
@@ -298,7 +385,7 @@ class Natural(Realtime):
             if t and t.enabled and self.goals and self.camera and explicit_observation(text):
                 decision = {"op": "delegate"}
             else:
-                decision = await self.router.infer(json.dumps(request, ensure_ascii=False))
+                decision = await self.decide(request)
             if self.closed or seq != self.serial or epoch != self.control_epoch:
                 return
             if request.get("mode") in ("intent", "reflect"):
@@ -306,9 +393,11 @@ class Natural(Realtime):
                     decision = {}
                 if refs:
                     rows.update({r["id"]: r for r in mem.store.rows(limit=60) if f"F{r['id']}" in refs})
+                if request["mode"] == "reflect" and decision.get("op") == "chat":
+                    decision = t.completion(text, refs) or decision
                 if request["mode"] == "reflect" and decision.get("op") in ("history", "close"):
                     if decision["op"] == "history":
-                        reply = t.history(decision, refs)
+                        reply = t.history(decision, refs, text)
                     else:
                         reply = t.close_item(decision, text, refs)
                         self.perception.clear()
@@ -321,10 +410,25 @@ class Natural(Realtime):
                 if (decision.get("op") == "delegate" or task_reference) and self.goals and self.camera:
                     request.pop("时间线", None)
                     request["mode"] = "delegate"
-                    task = await self.router.infer(json.dumps(request, ensure_ascii=False))
-                    if self.closed or seq != self.serial or epoch != self.control_epoch:
-                        return
-                    decision = await self.goals.command(task.get("calls", []), text)
+                    parts = observation_parts(text)
+                    if parts:
+                        request["逐项核对原话"] = parts
+                    for attempt in range(2):
+                        task = await self.decide(request)
+                        if self.closed or seq != self.serial or epoch != self.control_epoch:
+                            return
+                        calls = task.get("calls", [])
+                        if covered(parts, calls):
+                            decision = await self.goals.command(calls, text)
+                            break
+                        request["检查"] = (
+                            "刚才漏项或把静默目标当作提醒。逐项检查，只能使用原话目标，不确定用 clarify。"
+                        )
+                    else:
+                        decision = {
+                            "op": "private",
+                            "reply": "有几件事我没分清，先不执行。可以分别说一下吗？",
+                        }
                 elif (
                     decision.get("op") == "private"
                     and "reply" in decision
@@ -396,6 +500,8 @@ class Natural(Realtime):
                 )
             self.perception.turn(text, op)
             reply, reset = await self.commit(op, decision, text, rows)
+            if self.follow and op in ("fact", "private", "forget", "memory_off"):
+                await self.follow.sync()
             if seq != self.serial:
                 return
             if not reply and self.proposal:
@@ -406,7 +512,7 @@ class Natural(Realtime):
             if reply:
                 await self.say(reply)
             if reset:
-                await self.reset()
+                await self.reset(erase=op not in ("private", "fact"))
         except Exception as exc:
             print("voice_route", type(exc).__name__, flush=True)
             if seq == self.serial and not self.closed:
@@ -475,14 +581,25 @@ class Natural(Realtime):
                 return None, False
             if kind == "暂定" and len(text) <= 160:
                 quote = text
+            revision = bool(self.follow and old and self.follow.owns(key) and EDIT.search(text))
+            if self.follow and (kind == "承诺" or revision) and eligible(text, revision):
+                kind = "承诺"
+                quote = text.strip(" ，。！.")
             saved = mem.store.add(quote, topic, kind, "语音", key, semantic=True)
+            scheduled = None
             if saved:
                 if self.timeline and self.timeline.enabled:
                     new_id = mem.store.db.execute(
                         "SELECT id FROM facts WHERE key=?", (norm(quote),)
                     ).fetchone()[0]
                     self.timeline.track(new_id, quote, kind)
+                    if self.follow and kind == "承诺":
+                        scheduled = self.follow.track(new_id, text, revision)
                 await s.emit("saved", kindName=kind)
+                if scheduled:
+                    return ("好，改到" if old else "记下了，") + scheduled + "。", bool(old)
+                if revision:
+                    return "时间没确定，原来的定时提醒已取消。", True
                 if old:
                     return "好的，已经改过来了。", True
             return None, False

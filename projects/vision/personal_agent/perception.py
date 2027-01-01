@@ -87,6 +87,7 @@ class Perception:
         self.runner = None
         self.rms = 0
         self.boundary = None
+        self.last_early = -1000
         self.epoch = 0
 
     def start(self):
@@ -275,6 +276,18 @@ class Perception:
             not row or row["state"] not in ("active", "paused", "matched", "pending")
         ) and not self.hearing()
 
+    def inspection_gap(self, now):
+        t = getattr(self.voice, "timeline", None)
+        if (
+            self.interval == 8
+            and t
+            and t.enabled
+            and self.last_scene is not None
+            and now - self.last_early >= 60
+        ):
+            return 2
+        return self.interval
+
     async def consider(self):
         goals = getattr(self.voice, "goals", None)
         if goals and (goals.active or goals.queue or goals.pending):
@@ -284,7 +297,7 @@ class Perception:
         if (
             not frame
             or now - frame[1] > 2
-            or now - self.last < self.interval
+            or now - self.last < self.inspection_gap(now)
             or now - self.last_spoken < 60
             or self.voice.router.lock.locked()
             or not self.free()
@@ -315,6 +328,9 @@ class Perception:
             or not self.free()
         ):
             return
+        if now - self.last < self.interval:
+            # At most one early changed-scene check each minute, within the same session cap.
+            self.last_early = now
         self.last = now
         self.processed += 1
         if t and t.enabled:

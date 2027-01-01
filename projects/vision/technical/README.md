@@ -2,6 +2,8 @@
 
 [安装与联调手册](setup.md) · [硬件选型](hardware.md) · [需求](../requirements/README.md) · [进度](../progress/README.md)
 
+[0.16 手机定时提醒与响应提速](follow.md)在已有前台会话中下发私人事项，后续由 Android 本机调度。东京没有新增常驻采集、轮询任务或通知供应商。
+
 [0.15 私人时间线](timeline.md)统一读取按设备隔离的记忆、归档纪要与已授权的委托记录，通过 Hermes 做语义筛选。前台主动建议另需授权。[产品对照与复用决策](benchmark-0.15.md) · [部署环境与运行时密钥](tencent.md#凭据放在哪里)
 
 ## 当前数据流
@@ -25,6 +27,7 @@ ESP32-S3-CAM + OV5640 ─ Wi-Fi JPEG ────┤ 两选一
 
 ### 手机配对和采集生命周期
 
+- 云开发环境和东京服务器各自管理变量。部署账号凭据留在部署端。服务启动时从服务账号私有的 gateway.env 读取百炼密钥和配对口令，助理另从 text.env 读取 DeepSeek 密钥。文件权限为 0600，文件内容为明文，应限制备份和读取权限。更改云开发环境不会自动更新运行中服务。轮换密钥时先更新服务器对应配置，重建或重启受影响服务并验证，再停用旧密钥。禁止将密钥打包进客户端或提交仓库。
 - [配对存储](../android/src/main/java/lab/vision/Pairing.kt)只在 WSS 收到 ready 后保存一组配对。Android Keystore 生成 AES 密钥，GCM 每次使用新随机 IV，并以去掉首尾空白、末尾斜杠的网关地址作为认证附加数据。私有偏好文件保存地址、IV 和密文，禁止系统备份。输入框不回填口令，地址不匹配不读取，忘记时清除记录和密钥。本机临时 ws 口令不落盘。
 - [会话](../android/src/main/java/lab/vision/MainActivity.kt)按次创建独立 Handler，切模式先停止上一会话，迟到的回调按会话丢弃。[音频](../android/src/main/java/lab/vision/Media.kt)用非阻塞读写，原生设备访问和释放互斥，单个设备清理异常不会中断后续清理。上传维持每包 40 ms，播放中断后丢弃旧队列。
 - [操作提示](../android/src/main/java/lab/vision/Feedback.kt)把网关收帧计数与主提示分开。单次测试录满 96,000 字节便停麦，根据播放进度自动结束，并设置超时。对话区分模型 ready、说话检测 interrupt、收到回答音频和继续提问。本地音量指示只统计短时 PCM 峰值，不能证明模型听懂了提问。

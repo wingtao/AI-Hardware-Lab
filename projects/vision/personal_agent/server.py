@@ -137,6 +137,8 @@ class Session:
                 key = msg.get("id", "")
                 if key == "all" or re.fullmatch(r"[0-9]{1,16}", key):
                     if self.memory.store.forget("全部记忆" if key == "all" else "#" + key):
+                        if self.voice.follow:
+                            await self.voice.follow.sync()
                         await self.memory.info("已删除")
                         await self.voice.reset()
             return
@@ -366,6 +368,8 @@ async def relay(client, upstream, session):
             await client.send(packet)
             if packet == "ready":
                 await session.status()
+                if session.voice and session.voice.follow:
+                    await session.voice.follow.sync()
                 if session.voice and session.voice.goals:
                     await session.voice.goals.status()
 
@@ -480,6 +484,11 @@ async def main():
                         from acoustic import Ear
 
                         session.voice.timeline = Timeline(session.voice, state)
+                        from local_follow import GRANT, LocalFollow
+
+                        grants = ws.request.headers.get_all("X-Vision-Local")
+                        if len(grants) == 1 and GRANT.fullmatch(grants[0]):
+                            session.voice.follow = LocalFollow(session.voice.timeline, grants[0])
                         p = session.voice.perception
                         p.ear = p.ear or Ear(p)
                     session.voice.perception.start()

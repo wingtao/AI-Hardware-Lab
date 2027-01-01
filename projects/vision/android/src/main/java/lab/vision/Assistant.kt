@@ -47,6 +47,8 @@ private fun nonce() = UUID.randomUUID().toString().replace("-", "")
 
 internal class Assistant(private val ctx: Activity, root: LinearLayout) {
     private val prefs = ctx.getSharedPreferences("vision_pa", Context.MODE_PRIVATE)
+    private val agenda = LocalAgenda(ctx)
+    private var afterPermission: (() -> Unit)? = null
     private val loop = Handler(Looper.getMainLooper())
     private val playback = Handler(Looper.getMainLooper())
     private val heartbeat = object : Runnable {
@@ -77,8 +79,40 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
     private var flags = 0
     val enabled get() = flags and 1 != 0
     private fun save(value: Int) {
+        if (value and 2 == 0) clearAgenda()
         prefs.edit().putInt(identity,value).apply()
         flags = value
+    }
+
+    fun clearAgenda() {
+        runCatching { agenda.revoke() }
+    }
+
+    fun restoreAgenda() {
+        runCatching { agenda.reconcile() }.onFailure { note.text="本地提醒恢复失败，请检查助理权限" }
+    }
+
+    fun notificationResult() {
+        val next=afterPermission ?: return
+        afterPermission=null
+        next()
+    }
+
+    private fun requestAgenda(done: () -> Unit) {
+        fun finish() {
+            val ok = runCatching { agenda.enable(identity) }.getOrDefault(false)
+            val status = when {
+                !ok -> "系统通知未启用，本地提醒未开启"
+                !agenda.precise() -> "已开启本地提醒。系统可能延迟，可在系统设置的闹钟和提醒中允许准时提醒"
+                else -> "已开启本地提醒，仅跟进之后新增的明确承诺"
+            }
+            Toast.makeText(ctx,status,Toast.LENGTH_LONG).show()
+            done()
+        }
+        if (android.os.Build.VERSION.SDK_INT>=33 && ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            afterPermission = { finish() }
+            ctx.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),16)
+        } else finish()
     }
 
     fun ready(address: String): Boolean {
@@ -90,7 +124,7 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
     fun permissions(address: String, done: () -> Unit) {
         val known = ready(address)
         val choices = booleanArrayOf(known && flags and 2 != 0, known && flags and 4 != 0,
-            known && flags and 8 != 0, known && flags and 16 != 0)
+            known && flags and 8 != 0, known && flags and 16 != 0, known && agenda.grant(identity)!=null)
         val title = TextView(ctx).apply {
             text = "对话期间音视频传至东京，百炼处理实时问答及最长 2.4 秒的语音判断。DeepSeek 接收转写、相关资料、关键画面与声音类别。会计费，无法认证说话人，请先征得在场者同意。\n\n开启记忆后，个人摘录、会议分工与已授权委托结果可在东京合并检索，按来源删除。全员同意后可说“开始记录工作讨论”。离开页面即停止采集。"
             setPadding(48,42,48,18)
@@ -99,8 +133,24 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
             .setMultiChoiceItems(arrayOf("自动记忆与时间线 · 整理承诺、纪要和待办",
                 "多项委托 · 最多 6 项，30 分钟或 300 次采样，断线暂停。声音委托需开主动建议",
                 "主动建议 · 环境声、场景和临期承诺。最多 60 次判断，声音分类另计",
-                "节省用量 · 场景采样间隔从 8 秒延长到 22 秒"),choices) { _,i,on -> choices[i]=on }
-            .setPositiveButton("启用助理") { _,_ -> save(consentFlags(choices[0],choices[1],choices[2],choices[3])); done() }
+                "节省用量 · 场景采样间隔从 8 秒延长到 22 秒",
+                "本机定时提醒 · 需开启记忆。仅新承诺，按北京时间到点通知。加密保存在手机，退出后不采集，取消勾选即清除"),choices) { dialog,i,on ->
+                    choices[i]=on
+                    if (i==0 && !on) {
+                        choices[4]=false
+                        (dialog as AlertDialog).listView.setItemChecked(4,false)
+                    }
+                    if (i==4 && on && !choices[0]) {
+                        choices[4]=false
+                        (dialog as AlertDialog).listView.setItemChecked(4,false)
+                        Toast.makeText(ctx,"请先明确勾选自动记忆",Toast.LENGTH_SHORT).show()
+                    }
+                }
+            .setPositiveButton("启用助理") { _,_ ->
+                save(consentFlags(choices[0],choices[1],choices[2],choices[3]))
+                if (choices[0] && choices[4]) requestAgenda(done)
+                else { clearAgenda(); done() }
+            }
             .setNegativeButton("仅普通问答") { _,_ -> save(0); done() }
             .setNeutralButton("返回",null).show()
     }
@@ -154,7 +204,9 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
         require(original.url.isHttps)
         val key = "device:" + original.url.host + ":" + original.url.port
         val id = prefs.getString(key,null) ?: nonce().also { check(prefs.edit().putString(key,it).commit()) }
-        return original.newBuilder().header("X-Vision-PA","1").header("X-Vision-Device",id)
+        val request=original.newBuilder().removeHeader("X-Vision-Local")
+        if (timelineFlag(flags)=="1") agenda.grant(identity)?.let { request.header("X-Vision-Local",it) }
+        return request.header("X-Vision-PA","1").header("X-Vision-Device",id)
             .header("X-Vision-Voice","1").header("X-Vision-Notes-Offer","1")
             .header("X-Vision-Multimodal","1").header("X-Vision-Goals",goalFlag(flags))
             .header("X-Vision-Insight",insightMode(flags))
@@ -198,6 +250,14 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
                 if (state in listOf("cancelled","expired","paused")) stopAudio()
             }
             "info" -> note.text = msg.optString("text")
+            "local" -> if (timelineFlag(flags)=="1" && agenda.enabled(identity)) {
+                runCatching { agenda.reconcile(identity,msg.getJSONArray("items")) }
+                    .onSuccess { count ->
+                        if (agenda.permitted()) debug.text="本机待提醒 "+count+if(agenda.precise()) " 项" else " 项 · 系统可能延迟"
+                        else note.text="系统通知已关闭，本地提醒已停用"
+                    }
+                    .onFailure { clearAgenda(); note.text="本机提醒同步失败，已停用，请重新授权" }
+            }
             "memory" -> memories.text = msg.optString("text")
             "consent" -> {
                 val mask = when (msg.optString("feature")) {

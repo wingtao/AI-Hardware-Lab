@@ -136,7 +136,7 @@ class Ear:
         if self.speaking:
             # Start on a sustained foreground candidate while ASR is still running.
             # The result only authorizes this VAD turn; it cannot start an action.
-            if now - self.tail >= 1.45 and self.guard is None and audioop.rms(self.buf, 2) >= 420:
+            if now - self.tail >= 1.0 and self.guard is None and audioop.rms(self.buf, 2) >= 420:
                 self.check_turn(now)
             return
         if self.p.voice.responding or now < self.p.busy_until:

@@ -175,6 +175,7 @@ class MainActivity : Activity() {
         forget = action("忘记口令") {
             token.text.clear()
             status.text = try {
+                assistant.clearAgenda()
                 pairing.forget()
                 "已清除本机配对 · 重新连接需要输入口令"
             } catch (_: Exception) { "清除失败，请在系统设置中清除应用数据" }
@@ -278,6 +279,7 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, names: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code,names,results)
+        if (code==16) return assistant.notificationResult()
         val mode = pending ?: return
         pending = null
         if (results.isNotEmpty() && results.all { it == PackageManager.PERMISSION_GRANTED }) begin(mode)
@@ -291,6 +293,11 @@ class MainActivity : Activity() {
         }
         active?.stop("已停止对话")
         startActivity(android.content.Intent(this,MinutesActivity::class.java).putExtra("consent",consent))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        assistant.restoreAgenda()
     }
 
     override fun onPause() {
