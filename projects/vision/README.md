@@ -1,5 +1,7 @@
 # 随身视觉 AI 助手
 
+[0.18.1 委托状态查询与验收](progress/assistant-0.18.1.md) · [实机核对](technical/progress-queries.md)
+
 [0.18 东京助理与手机验收](progress/assistant-0.18.md) · [三步真机检查](technical/semantics.md)
 
 [0.17 语音、视觉和提醒验收](progress/assistant-0.17.md) · [复跑与使用](technical/boundaries.md)

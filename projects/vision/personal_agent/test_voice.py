@@ -130,6 +130,138 @@ class TestVoice(unittest.IsolatedAsyncioTestCase):
         self.voice.router.infer.assert_not_awaited()
         self.assertFalse(self.store.rows())
 
+    def setup_progress(self):
+        from goals import Delegate
+
+        self.voice.frame = None
+        self.voice.goals = Delegate(self.voice, self.root)
+        self.voice.goals.task.cancel()
+        self.voice.router.infer = AsyncMock(side_effect=AssertionError("read only"))
+        return self.voice.goals
+
+    async def query(self, text):
+        import copy
+
+        voice = self.voice
+        d = voice.goals
+        voice.serial += 1
+        voice.allowed = None
+        voice.buffer = [b"untrusted reply"]
+        self.sent.reset_mock()
+
+        def snapshot():
+            return (
+                d.book.data,
+                d.book.db.total_changes,
+                self.store.db.total_changes,
+                d.pending,
+                d.queue,
+                d.version,
+                d.recent_turn,
+                d.recent_ids,
+            )
+
+        before = copy.deepcopy(snapshot())
+        await voice.route(voice.serial, text)
+        self.assertEqual(snapshot(), before)
+        self.assertIs(voice.allowed, False)
+        self.assertFalse(voice.buffer)
+        voice.router.infer.assert_not_awaited()
+        self.sent.assert_awaited_once()
+        event = json.loads(self.sent.await_args.args[0][3:])
+        self.assertEqual(event["type"], "say")
+        return event["text"]
+
+    async def test_empty_and_unrelated(self):
+        from test_goals import plan
+
+        d = self.setup_progress()
+        question = "我刚才让你做的事情都办完了吗？"
+        self.assertIn("无法确认", await self.query(question))
+        d.book.grant([plan("门", limit=1)], "门", False)
+        d.book.record(1, {"note": "内部详情"}, "hit", time.time())
+        for text in [question, "之前的台灯任务有进展吗？", "你帮我留意的门铃有结果了吗？", "办妥了吗？"]:
+            answer = await self.query(text)
+            self.assertNotIn("门", answer)
+            self.assertNotIn("已结束", answer)
+            self.assertIn("确认", answer)
+
+    async def test_ack_is_not_completion(self):
+        from test_goals import plan
+
+        d = self.setup_progress()
+        d.book.grant([plan("台灯", limit=1, actions=["speak"]), plan("苹果")], "台灯苹果", False)
+        self.assertIn("进行中", await self.query("你还在留意台灯吗？"))
+        e = d.book.record(1, dict(speak="秘密内容"), "hit", time.time())
+        self.assertIn("尚未确认", await self.query("台灯的提醒有结果了吗？"))
+        d.book.ack(e["token"])
+        answer = await self.query("台灯那项委托进展怎么样？")
+        self.assertIn("收到播放回执", answer)
+        self.assertIn("无法确认你", answer)
+        self.assertNotIn("苹果", answer)
+        self.assertNotIn("秘密", answer)
+        d.book.manage("cancel", [2])
+        self.assertIn("已取消", await self.query("之前的苹果任务取消了吗？"))
+        self.assertIn("已取消", await self.query("苹果的任务已经取消了吗？"))
+        d.book.grant([plan("台灯")], "台灯", False)
+        self.assertIn("同名", await self.query("台灯任务办好了吗？"))
+
+    async def test_pronoun_only_refers_to_immediate_grant(self):
+        from test_goals import plan
+
+        d = self.setup_progress()
+        d.book.grant([plan("旧事")], "旧事", False)
+        await d.command([("delegate", dict(plans=[plan("猫"), plan("钥匙")]))], "猫和钥匙")
+        reply = await self.query("刚才让你办的事都办好了吗")
+        self.assertIn("钥匙", reply)
+        self.assertIn("猫", reply)
+        self.assertNotIn("旧事", reply)
+        self.assertNotIn("猫", await self.query("交代给你的事情办好了吗？"))
+        await d.command([("delegate", dict(plans=[plan("车"), plan("灯")]))], "车和灯")
+        report = await self.query("刚刚托你办的两件事都处理好了吗？")
+        self.assertIn("车", report)
+        self.assertIn("灯", report)
+        self.assertNotIn("钥匙", report)
+        await d.command([("delegate", dict(plans=[plan("书")]))], "书")
+        self.assertNotIn("书", await self.query("刚刚托你办的两件事都处理好了吗？"))
+        d.book.owner = "different"
+        self.assertNotIn("猫", await self.query("猫的任务完成了吗？"))
+        d.book.owner = self.owner
+        self.voice.camera = False
+        self.assertNotIn("猫", await self.query("猫的任务完成了吗？"))
+
+    async def test_foreground_failure_cannot_release_a_status_claim(self):
+        from acoustic import Ear
+
+        self.setup_progress()
+        ear = self.voice.perception.ear = Ear(self.voice.perception)
+        ear.guard = asyncio.create_task(asyncio.sleep(0, result="unavailable"))
+        self.voice.buffer = [b"bad"]
+        await self.voice.route(0, "你刚才有提醒过我吗？")
+        self.assertFalse(self.voice.allowed)
+        self.assertEqual([], self.voice.buffer)
+        self.assertFalse(any(a.args[0] == b"bad" for a in self.sent.await_args_list))
+
+    async def test_fast_chat_and_visual_questions_unchanged(self):
+        from goals import progress_question
+
+        for q in [
+            "天气怎么样？",
+            "你看到了什么？",
+            "今天还有哪些事情没办完？",
+            "七加八等于多少？",
+            "看到背包就提醒我。",
+            "取消。",
+        ]:
+            self.assertFalse(progress_question(q), q)
+        self.setup_progress()
+        self.voice.timeline = SimpleNamespace(enabled=True)
+        self.voice.buffer = [b"ok"]
+        await self.voice.route(0, "为什么天空是蓝色的？")
+        self.sent.assert_awaited_once_with(b"ok")
+        self.voice.router.infer.assert_not_awaited()
+        self.voice.timeline = None
+
 
 class TextModelTest(unittest.TestCase):
     def setUp(self):

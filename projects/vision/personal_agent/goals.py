@@ -34,6 +34,55 @@ def clean(value, length=100):
     return value.strip()
 
 
+# A request for status cannot grant, change or replay a delegation.
+def progress_question(text):
+    q = norm(text)
+    topic = re.search(
+        r"委托|任务|留意|盯着|帮我看着|盯的|帮我盯|观察记录|交代|托你|叫你|让你|提醒|播放回执|播报|帮我办", q
+    )
+    result = re.search(
+        r"办完|办好|做好|做完|完成|搞定|办妥|处理完|处理好|执行了|进展|进度|结果|状态|怎么样|怎样了|如何了|到哪|咋样|几次|多少次|命中|提醒过|提醒了|通知过|播报过|播放过|记录了|记下来|记下了|还在|在做|取消了|结束了|有消息|有动静|看到了|发现了|有没有|哪几|哪些|留意什么|什么东西|是什么|有效|生效|成功|处理得|还在|了[吗没]|过[吗没]|收到|办得|做得",
+        q,
+    )
+    question = re.search(
+        r"[?？]|[吗呢没嘛吧么]$|怎么样|怎样|如何|有没有|是不是|几次|多少次|咋样|什么|哪些|到哪|是否|查一下|查查|汇报|说说|告诉我.{0,8}(?:进度|状态|结果)",
+        text.rstrip("。！! "),
+    )
+    direct = re.search(
+        r"办完|办妥|办好|搞定|处理好|处理完|做完|完成了|完成没|有结果|有进展|提醒过|提醒了|播报过|已播报|执行了",
+        q,
+    )
+    # Avoid treating ordinary facts, instructions or questions about the present image as progress.
+    if re.search(r"^(?:如果|假如|比如|请取消|取消掉|删除|清空|暂停|恢复|停止|关闭)", q):
+        return False
+    if re.search(r"(?:看到|看见|听到).{1,18}(?:就|请)?提醒我", q) and not re.search(
+        "之前|刚才|我让|我托|办完|办好|完成|进度|结果|提醒过", q
+    ):
+        return False
+    return bool(
+        (topic and result and (question or re.search("进度|状态|结果|怎么样|咋样|进展", q)))
+        or (
+            direct
+            and question
+            and not re.search(
+                "我(?:自己|已经|之前)?(?:有|有没有|是否|做|完成|答应|承诺|还有)|哪些事|什么事还没|会议|会上|待办|工作安排|报告写|作业",
+                q,
+            )
+        )
+        or re.search(
+            r"^(?:你)?(?:刚才|之前)?(?:帮我)?(?:还在|有没有在|是否在|一直在)(?:留意|关注|盯|看着).{0,18}(?:吗|呢|没)$",
+            q,
+        )
+    )
+
+
+# Only resolve a pronoun against an *immediately* preceding accepted operation.
+# Unknown nouns must not select the most recent or the only row in the database.
+GENERIC_PROGRESS = re.compile(
+    r"(?:请问|麻烦|帮我|我|你|刚才|刚刚|方才|刚|让你|叫你|托你|交代给你|交代|委托|的|那些|那个|那项|这项|那件|这件|这个|那两件|这两件|两件|那几件|任务|事情|事儿|事|活儿|活|工作|做|办|留意|看着|东西|什么东西|什么|来着|现在|都|全部|全|已经|有|完成|完|结束|好|处理|执行|怎么样|怎样|到哪一步|如何|进度|状态|结果|进展|搞定|妥|得|了|没有|没|吗|嘛|呢|呀|啊|还在|是否|是不是|一下|查查|查)"
+)
+
+
 def keyset(plans):
     return [
         dict(
@@ -49,6 +98,13 @@ def keyset(plans):
         )
         for g in plans
     ]
+
+
+# A partial noun (e.g. 钥匙 inside 钥匙扣) is not enough to expose a row.
+# Strip only question grammar. Unknown qualifiers or additional objects fail closed.
+STATUS_WORDS = re.compile(
+    r"之前|刚才|上次|先前|帮忙|请|说说|能不能|现在|一直|还在|还|在|正在|有没有|过|多少次|几次|多少|几|次|查|是否|已经|已|把|关于|一下|观察记录|观察|盯着|盯|关注|看着|注意|监测|发现|看到|看见|过|出现在|出现|命中|消息|动静|播报|播放回执|播放|回执|提醒|通知|记录|有效|生效|成功|取消|暂停|停止|收到|那串|那只|那盏|这串|这只|这盏|呢|和|以及|还有|分别|各|响|咋样|怎样了"
+)
 
 
 class Ledger:
@@ -264,11 +320,13 @@ class Ledger:
             if g["id"] not in ids:
                 continue
             state = STATUS[g["state"]]
+            if g["state"] in ("active", "paused") and time.time() >= g["until"]:
+                state = STATUS["expired"]
             matched = [e for e in self.data["events"] if e["id"] == g["id"]]
             last = matched[-1] if matched else None
             detail = ""
             if last and last.get("voice"):
-                detail = "，收到播放回执" if last.get("ack") else "，播放尚未确认"
+                detail = "，收到播放回执，无法确认你是否已办理" if last.get("ack") else "，播放尚未确认"
             elif last and "note" in last["steps"]:
                 detail = "，已记录"
             rows.append(f"{g['target']}，{state}，命中{g['count']}次{detail}")
@@ -355,6 +413,8 @@ class Delegate:
     def __init__(self, voice, root):
         self.v = voice
         self.book = Ledger(root, voice.session.owner)
+        self.recent_turn = -2
+        self.recent_ids = ()
         self.absence = {}
         self.previous_sample = None
         self.previous_jpeg = None
@@ -396,11 +456,55 @@ class Delegate:
         await asyncio.gather(self.task, return_exceptions=True)
         self.book.close()
 
+    def answer_progress(self, text):
+        """Read only this owner's ledger. Model-supplied IDs are never evidence."""
+        if not self.v.camera or self.book.owner != self.v.session.owner:
+            return "没有权限核对这项委托。"
+        q = norm(text)
+        plans = self.book.plans
+        missing = "没有查到对应的委托，无法确认是否执行。"
+        clarify = "没确认你指的是哪项委托，请说清目标。"
+        if not plans:
+            return missing
+        named = [g for g in plans if norm(g["target"]) and norm(g["target"]) in q]
+        if named:
+            rest = q
+            for target in sorted({norm(g["target"]) for g in named}, key=len, reverse=True):
+                if target not in rest or not GENERIC_PROGRESS.sub("", STATUS_WORDS.sub("", target)):
+                    return clarify
+                rest = rest.replace(target, "")
+            if GENERIC_PROGRESS.sub("", STATUS_WORDS.sub("", rest)):
+                return clarify
+            selected = named
+        elif self.recent_turn + 1 == self.v.serial and q and not GENERIC_PROGRESS.sub("", q):
+            selected = [g for g in plans if g["id"] in self.recent_ids]
+            if not selected or len(selected) != len(self.recent_ids):
+                return missing
+        else:
+            return clarify
+        targets = [norm(g["target"]) for g in selected]
+        if len(set(targets)) != len(targets) or any(
+            targets.count(t) != sum(norm(g["target"]) == t for g in plans) for t in targets
+        ):
+            return "有同名委托，无法确认是哪一项，请查看委托列表。"
+        if "两件" in q and len(selected) != 2:
+            return clarify
+        if len(selected) > 1 and not re.search("都|分别|所有|全部|这些|那些|两件|几件|和|以及|还有|、", text):
+            return clarify
+        return self.book.progress([g["id"] for g in selected]) or missing
+
     def context(self):
         plans = self.book.plans
         return keyset([g for g in plans if g["state"] in ("active", "paused") or g in plans[-8:]])
 
     async def command(self, calls, text, *, reviewed=False):
+        if (
+            calls
+            and len(calls) == 1
+            and calls[0][0] == "manage"
+            and calls[0][1].get("operation") in ("status", "results")
+        ):
+            return {"op": "private", "reply": self.answer_progress(text)}
         self.invalidate()
         try:
             if not calls:
@@ -409,7 +513,14 @@ class Delegate:
                 plans = [p for name, args in calls for p in args["plans"]]
                 if self.samples >= 300:
                     return {"op": "private", "reply": "本次采样已达上限，已暂停。"}
+                next_id = self.book.data["next"]
                 reply = self.book.grant(plans, text, self.v.perception.listening, reviewed=reviewed)
+                self.recent_ids = tuple(
+                    g["id"]
+                    for g in self.book.plans
+                    if g["id"] >= next_id or g["id"] in {p["id"] for p in plans}
+                )
+                self.recent_turn = self.v.serial
                 t = getattr(self.v, "timeline", None)
                 if t and t.enabled:
                     ids = [p["id"] for p in plans]
@@ -435,7 +546,10 @@ class Delegate:
                 if name != "manage":
                     raise ValueError("unknown")
                 op = args["operation"]
+                prior = {g["id"]: g["state"] for g in self.book.plans}
                 reply = self.book.manage(op, args["ids"], text, self.v.perception.listening)
+                self.recent_ids = tuple(g["id"] for g in self.book.plans if prior.get(g["id"]) != g["state"])
+                self.recent_turn = self.v.serial
                 if op in ("erase", "cancel", "pause", "finish"):
                     self.drop(args["ids"])
             await self.status()

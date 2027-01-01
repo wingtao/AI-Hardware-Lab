@@ -10,6 +10,7 @@ from memory import BLOCK, norm
 from realtime import Realtime
 from semantic import Router, prompt
 from minutes import invitation
+from goals import progress_question
 from perception import Perception
 from local_follow import (
     PROMISE,
@@ -200,6 +201,7 @@ class Natural(Realtime):
         self.router = Router(session.runtime)
         self.turn = self.warmup = self.timer = None
         self.serial = 0
+        self.interrupted = False
         self.buffer = []
         self.allowed = None
         self.proposal = None
@@ -306,6 +308,7 @@ class Natural(Realtime):
             self.speaking = True
             if self.perception.guarding:
                 self.perception.ear.begin()
+            self.interrupted = self.serial > 0 and self.allowed is None
             self.serial += 1
             if self.timer:
                 self.timer.cancel()
@@ -404,6 +407,8 @@ class Natural(Realtime):
         mem = self.memory
         s = self.session
         epoch = self.control_epoch
+        query = len(text) <= 800 and progress_question(text)
+        fragment = self.interrupted and bool(re.search("提醒我|通知我|一声|留意|别重复|记下来", text))
         try:
             if self.perception.interval and re.search(
                 r"(暂停|先停|别再|关闭|停止|先别|不要).{0,6}(主动建议|主动给建议|主动提示|声音提醒|环境声|听环境|主动提醒)",
@@ -428,13 +433,27 @@ class Natural(Realtime):
                     return
                 if verdict != "foreground" or not text.strip():
                     self.answer = "无操作"
-                    await self.release(verdict == "unavailable" and bool(text.strip()) and not self.proposal)
+                    await self.release(
+                        verdict == "unavailable"
+                        and bool(text.strip())
+                        and not self.proposal
+                        and not query
+                        and not fragment
+                    )
                     await self.receipt()
                     if verdict == "quiet":
                         await s.emit("info", text="声音较轻，未执行操作。请靠近麦克风重说。")
                     if verdict == "unavailable":
                         await s.emit("info", text="本轮未确认前景语音，未执行操作。可停止采集。")
                     return
+            if query:
+                if BLOCK.search(text) or SENSITIVE.search(text):
+                    reply = "这句话涉及隐私，未查询委托。"
+                elif self.goals and self.camera:
+                    reply = self.goals.answer_progress(text)
+                else:
+                    reply = "未开启委托查询，无法确认是否执行。"
+                return await self.progress_reply(reply)
             if self.notes_offer and invitation(text):
                 self.switching = True
                 self.perception.stop()
@@ -450,7 +469,13 @@ class Natural(Realtime):
             if BLOCK.search(text) or SENSITIVE.search(text):
                 await self.release(False)
                 return await self.say("这句话可能涉及隐私，我没有保存或创建提醒。")
-            if self.timeline and self.timeline.enabled and not self.proposal and simple_question(text):
+            if (
+                self.timeline
+                and self.timeline.enabled
+                and not self.proposal
+                and not fragment
+                and simple_question(text)
+            ):
                 # Read-only turns permit streaming. No tool path, write or history lookup.
                 self.answer = "无操作"
                 self.perception.turn(text, "chat")
@@ -541,20 +566,13 @@ class Natural(Realtime):
                     and decision.get("op") not in ("history", "progress")
                 ):
                     decision = {"op": "history", "refs": [], "pending": False}
-                if request["mode"] == "reflect" and decision.get("op") == "progress":
-                    ids = decision.get("ids")
-                    known = {g["id"] for g in request.get("委托", [])}
-                    reply = "没有找到对应的委托。"
-                    if (
-                        self.goals
-                        and self.camera
-                        and known
-                        and isinstance(ids, list)
-                        and ids
-                        and all(type(i) is int and i in known for i in ids)
-                    ):
-                        reply = self.goals.book.progress(ids)
-                    decision = {"op": "private", "reply": reply}
+                if decision.get("op") == "progress":
+                    reply = (
+                        self.goals.answer_progress(text)
+                        if self.goals and self.camera
+                        else "未开启委托查询，无法确认是否执行。"
+                    )
+                    return await self.progress_reply(reply)
                 elif request["mode"] == "reflect" and decision.get("op") in ("history", "close"):
                     if decision["op"] == "history":
                         reply = t.history(decision, refs, text)
@@ -682,6 +700,8 @@ class Natural(Realtime):
                     required = added
             if seq != self.serial:
                 return
+            if fragment and not reply and op == "chat":
+                reply = "这次没有确认委托，请完整重说一次。"
             if not reply and self.proposal:
                 reply = "我听到了。" if op == "fact" else "没有更改。"
             self.answer = reply or "无操作"
@@ -699,6 +719,12 @@ class Natural(Realtime):
             if seq == self.serial and not self.closed:
                 await self.release(False)
                 await self.say("刚才的请求没有确认，请稍后再试。")
+
+    async def progress_reply(self, reply):
+        self.answer = reply
+        await self.release(False)
+        await self.receipt()
+        await self.say(reply)
 
     async def clarify_revision(self, text):
         # The independent onset can suggest a clarification, never grant an edit.
