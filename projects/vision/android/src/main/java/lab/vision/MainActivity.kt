@@ -11,8 +11,6 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.*
 import android.text.InputType
-import android.text.Editable
-import android.text.TextWatcher
 import android.view.inputmethod.InputMethodManager
 import android.view.*
 import android.widget.*
@@ -28,8 +26,14 @@ class MainActivity : Activity() {
     private val pairing by lazy { Pairing(this) }
     private lateinit var assistant: Assistant
     private lateinit var scroll: ScrollView
+    private lateinit var home: LinearLayout
+    private lateinit var settings: LinearLayout
+    private lateinit var modeLabel: TextView
+    private lateinit var previewLabel: TextView
+    private lateinit var secondary: LinearLayout
     private lateinit var forget: Button
     private lateinit var stopButton: Button
+    private lateinit var settingsStop: Button
     private val modes = mutableMapOf<String, Button>()
     private val http = OkHttpClient.Builder().followRedirects(false)
         .pingInterval(10, TimeUnit.SECONDS).build()
@@ -39,8 +43,8 @@ class MainActivity : Activity() {
     private lateinit var recentButton: Button
     private val cameraPrefs by lazy { getSharedPreferences("cameras", MODE_PRIVATE) }
     private lateinit var history: CameraHistory
-    private lateinit var endpoint: EditText
-    private lateinit var token: EditText
+    private lateinit var endpoint: String
+    private var localToken = "" // Loopback development only. Never persist a non-TLS pairing.
     private lateinit var image: ImageView
     private lateinit var texture: TextureView
     private lateinit var status: TextView
@@ -53,22 +57,59 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        endpoint = pairing.address ?: getString(R.string.gateway_default)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18),dp(38),dp(18),dp(36))
+            setBackgroundColor(0xfff5f9f8.toInt())
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18),dp(36),dp(18),dp(40))
+            content.addView(this)
         }
-        scroll = ScrollView(this).apply { addView(root) }
+        home = root
+        scroll = ScrollView(this).apply { isFillViewport = true; addView(content) }
         setContentView(scroll)
         fun label(s: String, size: Float = 15f) = TextView(this).apply {
             text = s; textSize = size; setTextColor(0xff153e43.toInt())
             root.addView(this)
         }
-        fun field(title: String) = EditText(this).apply {
-            hint = title; setSingleLine(); controls.add(this); root.addView(this)
+        fun LinearLayout.action(title: String, run: () -> Unit): Button {
+            val button = Button(this@MainActivity).apply {
+                text = title
+                isAllCaps = false
+                setOnClickListener { run() }
+            }
+            addView(button, if (orientation==LinearLayout.HORIZONTAL)
+                LinearLayout.LayoutParams(0,dp(52),1f) else LinearLayout.LayoutParams(-1,dp(52)))
+            return button
         }
-        label("随身视觉助理", 25f)
+        fun LinearLayout.heading(title: String) {
+            addView(TextView(this@MainActivity).apply {
+                text=title; textSize=17f
+                setPadding(dp(4),dp(16),0,dp(6))
+                setTextColor(0xff15564b.toInt())
+                setTypeface(null,Typeface.BOLD)
+            })
+        }
+        val header=LinearLayout(this)
+        root.addView(header)
+        header.addView(TextView(this).apply {
+            text="随身视觉助理"; textSize=22f; setTextColor(0xff123d3a.toInt())
+            setTypeface(null,Typeface.BOLD)
+        },LinearLayout.LayoutParams(0,-2,1f))
+        header.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+            text="设置与隐私";setTextColor(0xff126459.toInt())
+            setOnClickListener { showSettings(true) }
+        })
+        modeLabel=label("",14f).apply { setPadding(0,0,0,dp(16)) }
+        settings=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL;visibility=View.GONE;content.addView(this)
+        }
+        settings.action("返回对话") { showSettings(false) }
+        settings.heading("助理与隐私")
         val advanced = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        advanced.heading("摄像头与调试")
         val sourceStart = root.childCount
         source = Switch(this).apply {
             text = "使用 ESP32 外接摄像头"; controls.add(this); root.addView(this)
@@ -111,95 +152,146 @@ class MainActivity : Activity() {
             root.removeView(item)
             advanced.addView(item)
         }
-        texture = TextureView(this)
+        texture = TextureView(this).apply { alpha=0f }
         image = ImageView(this)
+        previewLabel = TextView(this).apply {
+            gravity = Gravity.CENTER; textSize=16f;setTextColor(0xffceebe5.toInt())
+            text="相机和麦克风已关闭"
+        }
         root.addView(FrameLayout(this).apply {
-            setBackgroundColor(0xff11292c.toInt())
-            addView(texture); addView(image)
-        }, -1, dp(210))
-        status = label("首次使用请填写网关口令，点「检查连接」", 17f).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius=dp(18).toFloat();setColor(0xff123b3b.toInt())
+            }
+            clipToOutline=true
+            addView(texture);addView(image);addView(previewLabel)
+        }, -1, dp(218))
+        status = label("", 16f).apply {
+            setPadding(0,dp(14),0,dp(10))
             minLines = 2
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        stats = label("回声只回放录音，AI 对话才会回答问题", 14f)
-        root.addView(Button(this).apply {
-            text="AI 对话"
-            textSize=19f
-            setTextColor(Color.WHITE)
+        stats = TextView(this).apply { textSize=14f }
+        modes["live"] = root.action("AI 对话") { begin("live") }.apply {
+            textSize=19f;setTextColor(Color.WHITE)
             backgroundTintList=android.content.res.ColorStateList.valueOf(0xff11655c.toInt())
-            setOnClickListener { begin("live") }
-            modes["live"]=this
-        },-1,dp(64))
-        root.addView(Button(this).apply {
-            text="工作旁听与纪要"
-            setOnClickListener { openMinutes(false) }
-        })
-        val buttons = LinearLayout(this)
-        advanced.addView(buttons)
-        for ((title, mode) in listOf("仅预览" to "", "回声" to "echo")) {
-            val button = Button(this).apply {
-                text = title; setOnClickListener { begin(mode) }
-            }
-            modes[mode] = button
-            buttons.addView(button, LinearLayout.LayoutParams(0,-2,1f))
+            layoutParams.height=dp(64)
         }
-        stopButton = Button(this).apply {
-            text = "停止采集"; isEnabled = false
-            setOnClickListener { active?.stop("已停止 · 可重新选择模式") }
-            root.addView(this)
+        stopButton = root.action("停止采集") { active?.stop("已停止 · 可以重新开始对话") }.apply {
+            visibility=View.GONE; textSize=18f;setTextColor(Color.WHITE)
+            backgroundTintList=android.content.res.ColorStateList.valueOf(0xffa23630.toInt())
+            layoutParams.height=dp(64)
         }
+        secondary=LinearLayout(this)
+        root.addView(secondary)
+        secondary.action("本次私密问答") {
+            if (!paired()) { pair(); return@action }
+            AlertDialog.Builder(this)
+                .setTitle("本次不使用个人记忆")
+                .setMessage("音视频仍会发送至东京和百炼进行付费问答。请先征得在场者同意。本次不读取或写入个人记忆，不执行新委托。既有定时提醒不变。")
+                .setPositiveButton("开始私密问答") { _,_ -> begin("private") }
+                .setNegativeButton("返回",null).show()
+        }
+        secondary.action("工作纪要") { openMinutes() }
         assistant = Assistant(this, root)
-        label("直接说“看到台灯叫我一声”，或者问问眼前的东西。",15f)
-        advanced.addView(stats.also { root.removeView(it) })
-        advanced.visibility = if(pairing.address==null) View.VISIBLE else View.GONE
-        root.addView(Button(this).apply {
-            text="设置与调试"
-            setOnClickListener { advanced.visibility=if(advanced.visibility==View.VISIBLE) View.GONE else View.VISIBLE }
+        settingsStop=settings.action("停止采集并返回") { active?.stop("已停止采集");showSettings(false) }
+        settings.action("对话模式与隐私") {
+            active?.stop("已停止对话")
+            assistant.privacy(endpoint) {
+                idle();showSettings(false)
+            }
+        }
+        settings.heading("连接")
+        controls.add(settings.action("配对网关 / 检查连接") { pair() })
+        forget = settings.action("忘记口令") {
+            AlertDialog.Builder(this).setTitle("忘记网关口令？")
+                .setMessage("将清除本机配对和定时提醒。云端历史记录不会删除。")
+                .setPositiveButton("确认忘记") { _,_ ->
+                    try {
+                        pairing.forget()
+                        assistant.clearAgenda()
+                        localToken=""
+                        endpoint=getString(R.string.gateway_default)
+                        idle()
+                    } catch (_: Exception) { status.text="未能清除配对" }
+                    showSettings(false)
+                }.setNegativeButton("返回",null).show()
+        }
+        controls.add(forget)
+        val tools=LinearLayout(this)
+        advanced.addView(tools)
+        for ((title, mode) in listOf("仅预览" to "", "回声" to "echo")) {
+            modes[mode] = tools.action(title) { begin(mode) }
+        }
+        advanced.action("本机自检 · 录音 2 秒后回放") { begin("local") }
+        advanced.addView(stats)
+        settings.addView(advanced)
+        settings.heading("记录管理")
+        assistant.settings(settings)
+        settings.addView(TextView(this).apply {
+            text="随身视觉助理  "+packageManager.getPackageInfo(packageName,0).versionName
+            gravity=Gravity.CENTER;setPadding(0,dp(24),0,0)
         })
-        root.addView(advanced)
-        val fieldsStart = root.childCount
-        label("预览不收音。回声和对话会上传画面与语音，对话会调用付费模型。请先征得同意，切到后台自动停止。", 13f)
-        endpoint = field("网关地址 wss://…").apply { setText(pairing.address ?: getString(R.string.gateway_default)) }
-        token = field("网关口令，非模型密钥").apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            isSaveEnabled = false
-            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        idle()
+    }
+
+    private fun paired() = pairing.matches(endpoint) || localToken.isNotEmpty()
+
+    private fun idle() {
+        settingsStop.visibility=View.GONE
+        val linked=paired()
+        forget.visibility=if (linked) View.VISIBLE else View.GONE
+        modes.getValue("live").text=if (linked) "AI 对话" else "配对网关"
+        modeLabel.text=if (linked) "已配对  ·  "+assistant.mode(endpoint) else "首次连接"
+        status.text=when {
+            !linked -> "先配对网关。检查连接时不会开启摄像头和麦克风。"
+            assistant.enabled -> "可以问“我面前是什么”，或说“看到台灯提醒我”。"
+            else -> "点「AI 对话」，问问眼前的东西。"
         }
-        fun action(title: String, click: () -> Unit) = Button(this).apply {
-            text = title
-            setOnClickListener { click() }
-            controls.add(this)
-            root.addView(this)
+    }
+
+    private fun showSettings(open: Boolean) {
+        home.visibility=if (open) View.GONE else View.VISIBLE
+        settings.visibility=if (open) View.VISIBLE else View.GONE
+        scroll.scrollTo(0,0)
+    }
+
+    @Deprecated("Legacy Android back navigation")
+    override fun onBackPressed() {
+        if (settings.visibility==View.VISIBLE) showSettings(false) else super.onBackPressed()
+    }
+
+    private fun pair() {
+        if (active!=null) return
+        val fields=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL;setPadding(dp(22),dp(4),dp(22),0)
         }
-        action("检查连接 · 不开相机和麦克风") { begin("check") }
-        forget = action("忘记口令") {
-            token.text.clear()
-            status.text = try {
-                assistant.clearAgenda()
-                pairing.forget()
-                "已清除本机配对 · 重新连接需要输入口令"
-            } catch (_: Exception) { "清除失败，请在系统设置中清除应用数据" }
-            updateHint()
-            scroll.scrollTo(0, 0)
+        fun field(title: String)=EditText(this).apply {
+            hint=title; setSingleLine(); isSaveEnabled=false
+            importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO
+            imeOptions=android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            fields.addView(this)
         }
-        action("本机自检 · 录音 2 秒后回放") { begin("local") }
-        while(root.childCount > fieldsStart) {
-            val item = root.getChildAt(fieldsStart)
-            root.removeView(item)
-            advanced.addView(item)
+        val address=field("网关地址").apply { setText(endpoint) }
+        val secret=field(if (paired()) "留空使用已配对口令" else "输入网关口令").apply {
+            inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
-        assistant.settings(advanced,{endpoint.text.toString()}) { active?.stop("已停止对话") }
-        updateHint()
-        if (pairing.matches(endpoint.text.toString())) status.text = "已配对 · 可直接点「AI 对话」"
-        endpoint.addTextChangedListener(object : TextWatcher {
+        address.addTextChangedListener(object: android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: Editable?) {
-                token.text.clear()
-                updateHint()
-                status.text = if (pairing.matches(s.toString())) "已配对 · 可直接点「AI 对话」" else "地址已变更，请输入对应网关口令"
-            }
+            override fun afterTextChanged(s: android.text.Editable?) { secret.text.clear() }
         })
+        val dialog=AlertDialog.Builder(this).setTitle("配对网关")
+            .setMessage("仅输入网关口令，不要填写模型密钥。验证通过后加密保存在本机。")
+            .setView(fields)
+            .setPositiveButton("检查连接") { _,_ ->
+                val base=address.text.toString().trim()
+                val key=secret.text.toString().trim()
+                secret.text.clear()
+                begin("check",base,key)
+            }.setNegativeButton("取消",null).create()
+        dialog.window!!.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.setOnDismissListener { secret.text.clear() }
+        dialog.show()
     }
 
     private fun selectBoard(setting: BoardSetting) {
@@ -233,34 +325,40 @@ class MainActivity : Activity() {
         recentButton.visibility = if (next.recent.isEmpty()) View.GONE else View.VISIBLE
     }
 
-    private fun updateHint() {
-        token.hint = if (pairing.matches(endpoint.text.toString())) "已保存口令 · 留空使用，输入可更换" else "网关口令 · 云端验证后保存在本机"
-        forget.visibility = if (pairing.address != null) View.VISIBLE else View.GONE
-    }
-
-    private fun begin(mode: String) {
+    private fun begin(selection: String, base: String=endpoint, key: String="") {
+        val privateSession=selection=="private"
+        val mode=if (privateSession) "live" else selection
         if (active?.mode == mode || pending != null) return
         active?.stop("正在切换模式…")
-        getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(token.windowToken, 0)
+        getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(scroll.windowToken, 0)
         currentFocus?.clearFocus()
-        scroll.scrollTo(0, 0)
-        if ((mode == "echo" || mode == "live") && token.text.isBlank() && !pairing.matches(endpoint.text.toString())) {
-            status.text = "请先在下方填入网关口令，点「检查连接」"
-            return
-        }
-        if (mode=="live" && !assistant.ready(endpoint.text.toString())) {
-            assistant.permissions(endpoint.text.toString()) { begin("live") }
+        showSettings(false)
+        if ((mode=="echo" || mode=="live") && !paired()) { pair();return }
+        if (selection=="live" && !assistant.ready(endpoint)) {
+            assistant.permissions(endpoint) { idle(); begin("live") }
             return
         }
         val missing = if (mode == "check") emptyList() else listOfNotNull(if (!source.isChecked) CAMERA else null,
             if (mode.isNotEmpty()) RECORD_AUDIO else null)
             .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) {
-            pending = mode
+            pending = selection
             requestPermissions(missing.toTypedArray(), 1)
             return
         }
-        val run = Run(mode)
+        val run = Run(mode,privateSession,base,key)
+        modeLabel.text=when {
+            privateSession -> "私密问答  ·  本次不使用个人记忆"
+            mode=="live" -> assistant.mode(endpoint)+"  ·  前台音视频"
+            mode=="check" -> "网关连接"
+            mode.isEmpty() -> "本地预览"
+            else -> "音视频测试"
+        }
+        modes.getValue("live").visibility=View.GONE
+        secondary.visibility=View.GONE
+        stopButton.visibility=View.VISIBLE
+        settingsStop.visibility=View.VISIBLE
+        previewLabel.visibility=if (mode=="check") View.VISIBLE else View.GONE
         active = run
         controls.forEach { it.isEnabled = false }
         modes[mode]?.isEnabled = false
@@ -286,13 +384,13 @@ class MainActivity : Activity() {
         else status.text = "缺少采集权限"
     }
 
-    private fun openMinutes(consent: Boolean) {
-        if (!pairing.matches(endpoint.text.toString())) {
-            status.text="请先检查连接并配对网关"
+    private fun openMinutes() {
+        if (!pairing.matches(endpoint)) {
+            pair()
             return
         }
         active?.stop("已停止对话")
-        startActivity(android.content.Intent(this,MinutesActivity::class.java).putExtra("consent",consent))
+        startActivity(android.content.Intent(this,MinutesActivity::class.java))
     }
 
     override fun onResume() {
@@ -307,8 +405,8 @@ class MainActivity : Activity() {
 
     private class Preview(val stamp: Long, val bitmap: Bitmap, val bytes: ByteArray, val stream: Boolean)
 
-    private inner class Run(val mode: String) : WebSocketListener() {
-        private val useAgent = mode == "live" && assistant.enabled
+    private inner class Run(val mode: String, privateSession: Boolean, val base: String, var key: String) : WebSocketListener() {
+        private val useAgent = usesAssistant(mode,privateSession,assistant.enabled)
         private val loop = Handler(Looper.getMainLooper())
         private var feedback: Feedback? = null
         private var startingVoice = false
@@ -358,19 +456,24 @@ class MainActivity : Activity() {
             image.setImageDrawable(null)
             controls.forEach { it.isEnabled = true }
             modes.values.forEach { it.isEnabled = true }
+            key=""
+            previewLabel.visibility=View.VISIBLE
+            secondary.visibility=View.VISIBLE
+            modes.getValue("live").visibility=View.VISIBLE
+            stopButton.visibility=View.GONE
+            idle()
             stopButton.isEnabled = false
             stopButton.text = "停止采集"
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            status.text = report + reason
-            stats.text = ""
+            status.text = reason
+            stats.text = report
         }
 
         private fun fail(message: String) { loop.post { stop(message) } }
 
         private fun connectGateway(): Boolean {
             val request = try {
-                val base = endpoint.text.toString()
-                val secret = token.text.toString().trim().ifEmpty {
+                val secret = key.ifEmpty { if (base == endpoint) localToken else "" }.ifEmpty {
                     try { pairing.read(base).orEmpty() } catch (_: Exception) {
                         stop("无法读取口令，请点「忘记口令」并重新配对")
                         return false
@@ -409,7 +512,7 @@ class MainActivity : Activity() {
                         report += "$label · ${result.message}\n"
                         if (h1 && !result.verified) {
                             checkHttps(request, false)
-                        } else if (token.text.isBlank() && !pairing.matches(endpoint.text.toString())) {
+                        } else if (key.isBlank() && !pairing.matches(base) && !(base==endpoint && localToken.isNotBlank())) {
                             stop("未检查 WSS · 填入口令可继续检查")
                         } else {
                             status.text = report + "正在检查 WSS…"
@@ -423,7 +526,7 @@ class MainActivity : Activity() {
 
         fun start() {
             if (mode == "check") {
-                val request = landingRequest(endpoint.text.toString())
+                val request = landingRequest(base)
                 if (request != null) checkHttps(request, true) else connectGateway()
                 return
             }
@@ -645,20 +748,18 @@ class MainActivity : Activity() {
                         if (useAgent) assistant.connect({ ws?.send(it) == true },
                             { voice?.playing() != false }, { voice?.muteForReminder = it },
                             { voice?.route() in setOf("蓝牙耳机","有线耳机") })
-                        val base = endpoint.text.toString()
-                        if (token.text.isNotBlank() && pairingAddress(base) != null) {
-                            try {
-                                pairing.remember(base, token.text.toString().trim())
-                                token.text.clear()
-                                updateHint()
-                            } catch (_: Exception) {
-                                report += "本机未能保存口令 · "
-                                Toast.makeText(this@MainActivity, "本机未能保存口令，下次需重新输入", Toast.LENGTH_LONG).show()
+                        if (mode == "check") {
+                            if (key.isNotBlank()) {
+                                try {
+                                    if (pairingAddress(base)!=null) {
+                                        pairing.remember(base,key)
+                                        localToken=""
+                                    } else localToken=key
+                                    endpoint=base
+                                } catch (_: Exception) { return@post stop("未能保存口令，请重新配对") }
                             }
-                        }
-                        status.text = "网关已连接 · 正在准备画面与麦克风…"
-                        if (mode == "check") stop(if (pairing.matches(base) && token.text.isBlank())
-                            "已配对并保存口令 · 可点「回声」或「AI 对话」" else "连接成功 · 可点「回声」或「AI 对话」")
+                            stop("已连接 · 可以开始 AI 对话")
+                        } else status.text = "网关已连接 · 正在准备画面与麦克风…"
                     }
                     "interrupt" -> {
                         if (useAgent) assistant.speaking()
@@ -670,7 +771,7 @@ class MainActivity : Activity() {
                     "stale" -> stop("画面过期，请检查网络")
                     else -> if (useAgent && text.startsWith("pa:")) {
                         runCatching { val msg = org.json.JSONObject(text.drop(3))
-                            if (msg.optString("type")=="minutes_enter") openMinutes(true)
+                            if (msg.optString("type")=="minutes_enter") openMinutes()
                             else assistant.receive(msg)
                             if (msg.optString("type") == "paused") stop("自动记忆已暂停，重新点 AI 对话可继续") }
                             .onFailure { stop("助理协议异常") }

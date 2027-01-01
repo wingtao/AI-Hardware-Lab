@@ -43,6 +43,33 @@ internal fun acceptAction(flags: Int, id: String, pending: String, expires: Long
 
 internal fun soundFlag(flags: Int) = memoryFlag(flags >= 0 && flags and 9 == 9)
 
+internal val personalDefaults = consentFlags(memory=true, observe=true, tips=true, low=true)
+
+// null means no decision yet. Zero and partial consent are explicit choices in 0.17.
+internal fun assistantMode(value: Int?): String = when {
+    value == null -> "尚未选择"
+    value and 1 == 0 -> "普通问答"
+    value and 15 == 15 -> "个人助理"
+    else -> "个人助理 · 自定义"
+}
+
+internal fun usesAssistant(mode: String, privateSession: Boolean, enabled: Boolean) =
+    mode == "live" && !privateSession && enabled
+
+internal fun personalRequest(original: Request, flags: Int, id: String, localGrant: String?): Request {
+    require(original.url.isHttps && flags >= 0 && flags and 1 != 0)
+    val request=original.newBuilder().removeHeader("X-Vision-Local")
+    if (timelineFlag(flags)=="1") localGrant?.let { request.header("X-Vision-Local",it) }
+    return request.header("X-Vision-PA","1").header("X-Vision-Device",id)
+        .header("X-Vision-Voice","1").header("X-Vision-Notes-Offer","1")
+        .header("X-Vision-Multimodal","1").header("X-Vision-Goals",goalFlag(flags))
+        .header("X-Vision-Insight",insightMode(flags))
+        .header("X-Vision-Acoustic",soundFlag(flags))
+        .header("X-Vision-Observe",memoryFlag(flags and 4 != 0))
+        .header("X-Vision-Memory",timelineFlag(flags))
+        .header("X-Vision-Timeline",timelineFlag(flags)).build()
+}
+
 private fun nonce() = UUID.randomUUID().toString().replace("-", "")
 
 internal class Assistant(private val ctx: Activity, root: LinearLayout) {
@@ -78,9 +105,9 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
     private var mute: (Boolean) -> Unit = {}
     private var identity = ""
     private var flags = 0
-    val enabled get() = flags and 1 != 0
+    val enabled get() = flags >= 0 && flags and 1 != 0
     private fun save(value: Int) {
-        if (value and 2 == 0) clearAgenda()
+        if (value and 2 == 0 && agenda.enabled(identity)) clearAgenda()
         prefs.edit().putInt(identity,value).apply()
         flags = value
     }
@@ -119,51 +146,77 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
 
     fun ready(address: String): Boolean {
         identity = "voice15:" + address.trim().trimEnd('/')
-        flags = prefs.getInt(identity,-1)
-        return flags >= 0
+        flags = prefs.getInt(identity,0)
+        return prefs.contains(identity)
     }
+
+    fun mode(address: String) = assistantMode(if (ready(address)) flags else null)
+
+    private val disclosure = "前台音视频经东京发给百炼，离开即停。会计费，请先征得在场者同意。"
+    private val additional = "助理在东京保存记忆和待办，留意画面与声音并主动提醒。DeepSeek 处理转写、相关记录、关键画面和声音类别。可在设置关闭或删除记录。"
 
     fun permissions(address: String, done: () -> Unit) {
-        val known = ready(address)
-        val choices = booleanArrayOf(known && flags and 2 != 0, known && flags and 4 != 0,
-            known && flags and 8 != 0, known && flags and 16 != 0, known && agenda.grant(identity)!=null)
-        val title = TextView(ctx).apply {
-            text = "对话期间音视频传至东京，百炼处理实时问答及最长 2.4 秒的语音判断。DeepSeek 接收转写、相关资料、关键画面与声音类别。会计费，无法认证说话人，请先征得在场者同意。\n\n开启记忆后，个人摘录、会议分工与已授权委托结果可在东京合并检索，按来源删除。全员同意后可说“开始记录工作讨论”。离开页面即停止采集。"
-            setPadding(48,42,48,18)
-        }
-        AlertDialog.Builder(ctx).setCustomTitle(title)
-            .setMultiChoiceItems(arrayOf("自动记忆与时间线 · 整理承诺、纪要和待办",
-                "多项委托 · 最多 6 项，30 分钟或 300 次采样，断线暂停。声音委托需开主动建议",
-                "主动建议 · 环境声、场景和临期承诺。最多 60 次判断，声音分类另计",
-                "节省用量 · 通常每 22 秒检查，明显变化时每 3 分钟最多提前一次",
-                "本机定时提醒 · 需开启记忆。仅新承诺，按北京时间到点通知。加密保存在手机，退出后不采集，取消勾选即清除"),choices) { dialog,i,on ->
-                    choices[i]=on
-                    if (i==0 && !on) {
-                        choices[4]=false
-                        (dialog as AlertDialog).listView.setItemChecked(4,false)
-                    }
-                    if (i==4 && on && !choices[0]) {
-                        choices[4]=false
-                        (dialog as AlertDialog).listView.setItemChecked(4,false)
-                        Toast.makeText(ctx,"请先明确勾选自动记忆",Toast.LENGTH_SHORT).show()
-                    }
-                }
-            .setPositiveButton("启用助理") { _,_ ->
-                save(consentFlags(choices[0],choices[1],choices[2],choices[3]))
-                if (choices[0] && choices[4]) requestAgenda(done)
-                else { clearAgenda(); done() }
-            }
+        if (ready(address)) return done()
+        AlertDialog.Builder(ctx)
+            .setTitle("要启用个人助理吗？")
+            .setMessage("$disclosure\n\n$additional\n\n普通问答不使用个人记忆，也不主动提醒。")
+            .setPositiveButton("启用个人助理") { _,_ -> save(personalDefaults); done() }
             .setNegativeButton("仅普通问答") { _,_ -> save(0); done() }
-            .setNeutralButton("返回",null).show()
+            .show()
     }
 
-    fun settings(panel: LinearLayout, address: () -> String, stop: () -> Unit) {
+    // This screen is only opened by an explicit tap in settings, never during upgrade.
+    fun privacy(address: String, done: () -> Unit) {
+        val current = mode(address)
+        val local = agenda.enabled(identity)
+        val choices = booleanArrayOf(flags and 2 != 0, flags and 4 != 0, flags and 8 != 0, local)
+        val dialog = AlertDialog.Builder(ctx)
+            .setTitle("助理与隐私")
+            .setMultiChoiceItems(arrayOf("记住偏好、承诺和待办", "按委托留意画面", "主动建议与环境声判断",
+                "本机定时提醒（需要记忆和通知权限）"), choices) { d,i,on ->
+                choices[i]=on
+                if (!choices[0] && choices[3]) {
+                    choices[3]=false
+                    (d as AlertDialog).listView.setItemChecked(3,false)
+                    if (i==3) Toast.makeText(ctx,"请先开启记忆",Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setPositiveButton("保存选择",null)
+            .setNegativeButton("仅普通问答",null)
+            .setNeutralButton("返回",null).create()
+        // Keep the explanatory text in the scrolling list on compact phones.
+        val list = dialog.listView
+        val pad=(18 * ctx.resources.displayMetrics.density).toInt()
+        list.addFooterView(TextView(ctx).apply {
+            setPadding(pad,pad,pad,pad)
+            text = "当前为$current。关闭不会删除云端记录。$disclosure\n\n$additional\n\n本机提醒仅跟进新增承诺，按北京时间通知，退出后不采集。关闭本机提醒或记忆会清除手机上的提醒。"
+        },null,false)
+        dialog.show()
+        fun applyChoice(value: Int, reminders: Boolean) {
+            fun change() {
+                dialog.dismiss()
+                save(value)
+                if (!reminders && local && agenda.enabled(identity)) clearAgenda()
+                if (reminders && agenda.grant(identity)==null) requestAgenda(done) else done()
+            }
+            if (local && !reminders) {
+                AlertDialog.Builder(ctx).setTitle("同时清除本机提醒？")
+                    .setMessage("此操作会取消手机上已设的定时通知。返回可保留原设置。")
+                    .setPositiveButton("确认关闭") { _,_ -> change() }
+                    .setNegativeButton("返回",null).show()
+            } else change()
+        }
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val low = flags and 8 == 0 || flags and 16 != 0
+            val next = if (choices.take(3).none { it }) 0 else consentFlags(choices[0],choices[1],choices[2],low)
+            applyChoice(next, choices[0] && choices[3])
+        }
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { applyChoice(0,false) }
+    }
+
+    fun settings(panel: LinearLayout) {
         fun action(title: String, run: () -> Unit) {
             panel.addView(Button(ctx).apply { text=title; setOnClickListener { run() } })
-        }
-        action("助理权限与隐私") {
-            stop()
-            permissions(address()) { note.text="授权已更新，下次对话生效" }
         }
         var timeline = false
         fun list() {
@@ -203,19 +256,11 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
     }
 
     fun request(original: Request): Request {
+        check(enabled)
         require(original.url.isHttps)
         val key = "device:" + original.url.host + ":" + original.url.port
         val id = prefs.getString(key,null) ?: nonce().also { check(prefs.edit().putString(key,it).commit()) }
-        val request=original.newBuilder().removeHeader("X-Vision-Local")
-        if (timelineFlag(flags)=="1") agenda.grant(identity)?.let { request.header("X-Vision-Local",it) }
-        return request.header("X-Vision-PA","1").header("X-Vision-Device",id)
-            .header("X-Vision-Voice","1").header("X-Vision-Notes-Offer","1")
-            .header("X-Vision-Multimodal","1").header("X-Vision-Goals",goalFlag(flags))
-            .header("X-Vision-Insight",insightMode(flags))
-            .header("X-Vision-Acoustic",soundFlag(flags))
-            .header("X-Vision-Observe",memoryFlag(flags and 4 != 0))
-            .header("X-Vision-Memory",timelineFlag(flags))
-            .header("X-Vision-Timeline",timelineFlag(flags)).build()
+        return personalRequest(original, flags, id, agenda.grant(identity))
     }
 
     fun connect(sender: (String) -> Boolean, playing: () -> Boolean, silencer: (Boolean) -> Unit, isolated: () -> Boolean) {

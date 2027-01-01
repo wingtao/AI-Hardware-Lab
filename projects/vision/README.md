@@ -1,12 +1,14 @@
 # 随身视觉 AI 助手
 
+[Android 0.18 使用与隐私](technical/android-0.18.md) · [安装和验证](progress/android-0.18.md)
+
 [0.18.1 委托状态查询与验收](progress/assistant-0.18.1.md) · [实机核对](technical/progress-queries.md)
 
 [0.18 东京助理与手机验收](progress/assistant-0.18.md) · [三步真机检查](technical/semantics.md)
 
 [0.17 语音、视觉和提醒验收](progress/assistant-0.17.md) · [复跑与使用](technical/boundaries.md)
 
-安卓手机或 ESP32-S3-CAM 提供第一视角，耳机完成对话。首次选择权限，以后点「AI 对话」直接说话。支持视觉委托、跨会话记忆，并可单独授权根据眼前变化和个人计划主动建议。全员同意后，可进入[工作旁听](technical/minutes.md)，自动整理决定、行动项及待确认问题。
+安卓手机或 ESP32-S3-CAM 提供第一视角，耳机完成对话。首次可选择启用个人助理或仅普通问答，以后点「AI 对话」直接说话。个人助理包含视觉委托、跨会话记忆和主动建议。临时不用记忆可点「本次私密问答」。全员同意后，可进入[工作旁听](technical/minutes.md)，自动整理决定、行动项及待确认问题。
 
 [0.16 手机定时提醒与响应提速](technical/follow.md) · [日常使用验收](progress/assistant-0.16.md)
 

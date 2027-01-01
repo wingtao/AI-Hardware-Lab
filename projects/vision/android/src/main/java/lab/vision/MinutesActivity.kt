@@ -27,7 +27,6 @@ class MinutesActivity: Activity() {
     private val loop=Handler(Looper.getMainLooper())
     private var socket:WebSocket?=null
     private var voice:Voice?=null
-    private var consent=false
     private var page=0
     private var query=""
     private var attempts=0
@@ -57,7 +56,6 @@ class MinutesActivity: Activity() {
 
     override fun onCreate(bundle: Bundle?) {
         super.onCreate(bundle)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val root=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(38),dp(18),dp(32))
         }
@@ -68,9 +66,8 @@ class MinutesActivity: Activity() {
         main=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
         root.addView(ScrollView(this).apply { addView(main) },LinearLayout.LayoutParams(-1,0,1f))
         setContentView(root)
-        consent=bundle==null && intent.getBooleanExtra("consent",false)
-        intent.removeExtra("consent")
-        loop.postDelayed({ connect() },if(consent) 700L else 0L)
+        // A voice invitation opens the page only. Starting always needs a fresh confirmation.
+        loop.post { connect() }
     }
 
     override fun onPause() {
@@ -90,7 +87,7 @@ class MinutesActivity: Activity() {
         socket?.cancel();socket=null
     }
     private fun fail(msg:String){
-        release();consent=false
+        release()
         state.text=msg
         actions.removeAllViews();main.removeAllViews()
         button(actions,"返回"){finish()}
@@ -158,7 +155,7 @@ class MinutesActivity: Activity() {
         label(main,"说「暂停记录」「撤销记录」，或自然说「今天就聊到这里吧」。安静 45 秒自动结束。离开页面会丢弃未保存草稿。")
         val q=field("搜主题、内容或目录").apply{setText(query)}
         button(main,"查找纪要"){query=q.text.toString();search(0)}
-        if(consent){consent=false;begin()}else search(page)
+        search(page)
     }
     private fun search(offset:Int) {
         page=offset
@@ -217,7 +214,7 @@ class MinutesActivity: Activity() {
         }
     }
     private fun reopen(){
-        release();consent=false;page=0;attempts=0
+        release();page=0;attempts=0
         finish();startActivity(android.content.Intent(this,MinutesActivity::class.java))
     }
     private fun event(msg:JSONObject){
