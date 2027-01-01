@@ -417,7 +417,8 @@ async def main():
     def acquire():
         nonlocal spare
         assignment = spare
-        spare = preheat(6)
+        # Keep spare imports off the first-turn critical path under the shared CPU quota.
+        spare = preheat(10)
         return assignment
 
     def gate(ws, req):
@@ -466,7 +467,6 @@ async def main():
                         ws.request.headers.get_all("X-Vision-Acoustic") == ["1"],
                     )
                     session.voice.notes_offer = ws.request.headers.get_all("X-Vision-Notes-Offer") == ["1"]
-                    session.voice.reserve = acquire
                     session.voice.router, session.voice.warmup = acquire()
                     if (
                         multimodal

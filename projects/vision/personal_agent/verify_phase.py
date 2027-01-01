@@ -5,6 +5,7 @@ import asyncio
 import json
 import tempfile
 import time
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from memory import Facts
@@ -116,7 +117,12 @@ async def trial(router, mode, phase):
             if received:
                 stamp, msg = received[0]
                 out.update(sink=delta(stamp), relevant="钥匙" in msg["text"])
-                duration = await asyncio.to_thread(synthesize, msg["text"])
+                try:
+                    duration = await asyncio.to_thread(synthesize, msg["text"])
+                except (OSError, TimeoutError) as exc:
+                    out.update(synthesis_error=type(exc).__name__)
+                    print("phase", json.dumps(out), flush=True)
+                    return
                 out.update(proxy_start=delta(time.monotonic()))
                 await asyncio.sleep(duration)
                 if p.ack(msg["event"]):
@@ -138,8 +144,12 @@ async def main():
             ("normal", "empty"),
             ("normal", "busy"),
             ("normal", "stale"),
+            ("low", "stale"),
+            ("low", "busy"),
+            ("low", "empty"),
         ]:
-            await trial(router, mode, phase)
+            if not sys.argv[1:] or mode + "-" + phase in sys.argv[1:]:
+                await trial(router, mode, phase)
     finally:
         await router.close()
 

@@ -1,5 +1,7 @@
 # 随身视觉 AI 助手 · 技术架构与选型
 
+[0.17 多轮语音及离线提醒](boundaries.md)说明分项核对、校正截止时间和省流场景复检。
+
 [安装与联调手册](setup.md) · [硬件选型](hardware.md) · [需求](../requirements/README.md) · [进度](../progress/README.md)
 
 [0.16 手机定时提醒与响应提速](follow.md)在已有前台会话中下发私人事项，后续由 Android 本机调度。东京没有新增常驻采集、轮询任务或通知供应商。

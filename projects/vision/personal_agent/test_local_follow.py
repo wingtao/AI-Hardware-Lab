@@ -169,3 +169,110 @@ class FollowTests(IsolatedAsyncioTestCase):
         self.assertTrue(Delegate.should_sample(d, 13, b"xyz", b"other", plans))
         d.absence[1] = 1
         self.assertTrue(Delegate.should_sample(d, 13, b"abc", b"jpeg", plans))
+
+    def test_explicit_self_repair(self):
+        now = datetime(2027, 2, 5, 9, tzinfo=ZONE)
+        self.assertEqual(
+            calendar_time("我答应明天早上八点交资料。不对，是上午十点交资料。", now.timestamp()),
+            now.replace(day=6, hour=10).timestamp(),
+        )
+        for text in [
+            "我答应明天上午八点交资料，不对，是上午十点拿车",
+            "我答应明天上午八点交资料或上午十点交资料",
+            "我答应明天上午八点交资料，不对，是上午十点让他们交资料",
+        ]:
+            self.assertIsNone(calendar_time(text, now.timestamp()))
+
+    async def test_parallel_consented_promises(self):
+        text = "我承诺明天早上八点拿样品，后天下午四点送资料。"
+        d = dict(op="fact", kind="承诺", id=0, quote=text, topic="样品")
+        await Natural.commit(self.v, "fact", d, text, {})
+        self.assertFalse(self.local.items())
+        d["confirmed_parts"] = True
+        await Natural.commit(self.v, "fact", d, text, {})
+        rows = self.local.items()
+        self.assertEqual(2, len(rows))
+        self.assertEqual([r["id"] for r in rows], await self.local.sync())
+        self.assertEqual([], await self.local.sync())
+        # A duplicate in a later row must not leave an orphan first row.
+        self.assertIsNone(self.local.batch(["明天早上九点拿画笔", rows[1]["text"]]))
+        self.assertEqual(rows, self.local.items())
+        self.assertNotIn("画笔", self.t.show())
+        self.assertFalse(LocalFollow(self.t, "d" * 32).items())
+
+    def test_no_inferred_parallel_actions(self):
+        from local_follow import separate_promises
+
+        for text in [
+            "我答应今天上午十点写稿，明天上午九点他来拿",
+            "我答应今天下午三点写稿，明天上午十点如果顺利交稿",
+            "我答应今天下午两点拿纸，明天上午九点发验证码",
+            "我答应今天下午两点拿纸，明天上午九点送货吗？",
+            "今天下午两点拿纸，明天上午九点送货",
+        ]:
+            self.assertFalse(separate_promises(text))
+
+    def test_visual_plan_requires_model_and_exact_scope(self):
+        from natural import visual_drafts, confirmed
+
+        drafts = visual_drafts("看到水壶就只记录一次，看见蓝色背包时，提醒我整理。")
+        self.assertEqual(["水壶", "蓝色背包"], [d["target"] for d in drafts])
+        batch = [dict(target="水壶", action="note"), dict(target="蓝色背包", action="speak")]
+        for bad in [batch[:1], batch[::-1], [dict(target="水壶", action="speak"), batch[1]]]:
+            self.assertFalse(confirmed(drafts, [["confirm", dict(items=bad)]]))
+        self.assertTrue(confirmed(drafts, [["confirm", dict(items=batch)]]))
+        self.assertFalse(confirmed(drafts, [["decline", {}]]))
+        for text in [
+            "如果看到蓝色水壶就提醒我",
+            "看到花每次提醒我浇水",
+            "看到他提醒我发邮件",
+            "看到猫提醒我吗",
+            "别看到鸟就提醒我",
+            "他说看到花提醒我",
+        ]:
+            self.assertFalse(visual_drafts(text))
+
+    def test_low_budget(self):
+        from perception import Perception
+
+        p = Perception(self.v, "low")
+        p.last = 40
+        p.last_scene = bytes(24)
+        self.assertEqual(5, p.inspection_gap(100))
+        self.assertFalse(p.low_change(46, bytes([18]) * 24))
+        self.assertEqual(22, p.inspection_gap(47))
+        p.last = 70
+        self.assertTrue(p.low_change(76, bytes([50]) * 24))
+        self.assertTrue(p.low_change(77, bytes([50]) * 24))
+        self.assertEqual(22, p.inspection_gap(78))
+        p.last_early = p.last = 77
+        self.assertEqual(22, p.inspection_gap(256))
+        self.assertEqual(5, p.inspection_gap(257))
+
+    def test_scope_of_meeting_list(self):
+        from timeline import minutes_rows
+
+        rows = minutes_rows(
+            [
+                (100, "行动项\n• 打样（负责人 产品组）\n• 回访（负责人 未明确）\n未决事项\n• 定价"),
+                (70, "行动项\n• 旧事"),
+            ]
+        )
+        refs = {x["ref"]: x for x in rows}
+        result = self.t.history(dict(refs=["M2"]), refs, "刚才会议所有待办和未决问题有哪些？")
+        for text in ("打样", "回访", "定价"):
+            self.assertIn(text, result)
+        self.assertNotIn("旧事", result)
+        self.assertNotIn("产品组", self.t.history(dict(refs=[]), refs, "会议分给我的待办有哪些？"))
+
+    async def test_unmatched_edit_cannot_claim_success_or_create_a_new_item(self):
+        await self.fact("我答应明天上午八点买水")
+        before = self.local.items()
+        for op in ("chat", "fact"):
+            text = "开会这件事推迟到明天上午九点"
+            d = dict(topic="出发", kind="承诺", quote=text, id=0)
+            reply, reset = await Natural.commit(self.v, op, d, text, {})
+            self.assertTrue(reply)
+            self.assertIn("没有", reply)
+            self.assertFalse(reset)
+            self.assertEqual(before, self.local.items())

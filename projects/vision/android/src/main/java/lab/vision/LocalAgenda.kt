@@ -14,6 +14,10 @@ import java.util.UUID
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 
+internal fun localConfirmation(reply: String, required: List<String>, scheduled: Set<String>, allowed: Boolean): String =
+    if (allowed && required.isNotEmpty() && scheduled.containsAll(required)) reply
+    else "这次没有确认本机提醒，请检查通知权限和待提醒数量。"
+
 internal const val GRACE_MS = 3600000L
 internal data class Appointment(val id: String, val due: Long, val text: String, val posted: Boolean = false)
 internal data class AgendaPlan(val keep: List<Appointment>, val post: List<Appointment>, val next: Long?)

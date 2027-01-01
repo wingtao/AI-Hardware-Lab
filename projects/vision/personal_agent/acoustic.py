@@ -185,8 +185,14 @@ class Ear:
             name = await asyncio.wait_for(classify(self.p.voice.session.runtime, clip, turn), 3.2)
             if epoch != self.generation:
                 return "unknown"
-            if turn and name == "foreground" and audioop.rms(clip, 2) < 220:
-                return "unknown"
+            if turn and name == "foreground":
+                # A positive classifier alone does not establish proximity. Reject clips
+                # without even one sustained second near -30 dBFS. No voice print.
+                width = 2 * RATE
+                windows = [clip[i : i + width] for i in range(0, len(clip) - width + 1, width // 4)]
+                windows.append(clip[-width:])
+                if max(audioop.rms(window, 2) for window in windows) < 1000:
+                    return "quiet" if audioop.rms(clip, 2) >= 220 else "unknown"
             if turn and name == "ambient":
                 # A VAD false positive is never eligible as a spoken request.
                 if self.samples < 24 and now - self.last >= self.p.interval and self.p.available():

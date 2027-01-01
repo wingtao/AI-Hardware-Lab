@@ -47,6 +47,17 @@ class Goals(unittest.TestCase):
                 self.book.grant([plan(), plan("灯", **bad)], "猫和灯只记录", False)
             self.assertEqual([], self.book.plans)
 
+    def test_progress_uses_ledger(self):
+        b = self.book
+        b.grant([plan("花", limit=1), plan("猫", limit=1, actions=["speak"])], "花和猫", False)
+        b.record(1, dict(note="花"), "hit", time.time())
+        e = b.record(2, dict(speak="有猫"), "hit", time.time())
+        self.assertIn("已记录", b.progress([1, 2]))
+        self.assertIn("播放尚未确认", b.progress([2]))
+        self.assertNotIn("花", b.progress([2]))
+        self.assertTrue(b.ack(e["token"]))
+        self.assertIn("收到播放回执", b.progress([2]))
+
     def test_two(self):
         b = self.book
         b.grant([plan(quote="每次猫"), plan("灯", actions=["speak"], limit=1)], "每次猫和灯", False)

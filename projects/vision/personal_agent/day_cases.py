@@ -54,7 +54,9 @@ async def build():
                     buf = await asyncio.to_thread(
                         generate,
                         LINES[k],
-                        "Ethan" if k in ("third", "noise", "why", "math", "vague", "chatter") else "Cherry",
+                        "Ethan"
+                        if k in ("third", "noise", "other", "why", "math", "vague", "chatter")
+                        else "Cherry",
                     )
                     assert len(buf) > 15000
                     fixture(k).write_bytes(buf)

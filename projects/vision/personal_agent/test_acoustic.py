@@ -63,6 +63,13 @@ class SoundTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("foreground", await self.ear.guard)
             model.assert_awaited_once()
 
+    async def test_brief_peak_does_not_authorize_quiet_turn(self):
+        with patch("acoustic.classify", new_callable=AsyncMock, return_value="foreground"):
+            clip = (1200).to_bytes(2, "little") * 12000 + (400).to_bytes(2, "little") * 12000
+            self.assertEqual(
+                "quiet", await self.ear.inspect(clip, time.monotonic(), self.ear.generation, True)
+            )
+
     async def test_vad_noise_never_becomes_speech(self):
         with (
             patch("acoustic.classify", side_effect=["ambient", "dog_bark"]) as model,

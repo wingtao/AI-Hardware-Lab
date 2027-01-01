@@ -2,7 +2,7 @@
 
 import re
 import time
-from memory import BLOCK, UNCERTAIN, ZONE
+from memory import BLOCK, UNCERTAIN, ZONE, norm
 from datetime import datetime
 from perception import RISK
 
@@ -22,12 +22,53 @@ def eligible(text, revision=False):
     )
 
 
+DAY = r"(?:今天|明天|后天)"
+CLOCK = r"(?:早上|上午|中午|下午|晚上)[零一二两三四五六七八九十0-9]{1,3}点(?:半|[零一二两三四五六七八九十0-9]{1,3}分)?"
+PROMISED = r"我(?:已经|已)?(?:答应|保证|承诺|约好)"
+
+
+# Unambiguous self-repair only: same action repeated, one explicit day.
+def repaired_time(text):
+    m = re.fullmatch(
+        f"({PROMISED})({DAY})({CLOCK})([一-鿿]{{2,18}})[。，, ]+(?:不对|说错了|更正一下)[，, ]*是?({CLOCK})([一-鿿]{{2,18}})[。！! ]*",
+        text,
+    )
+    if (
+        not m
+        or m[4] != m[6]
+        or re.search("他|她|别人|不|没|让|如果|要是|再|或|改|说|等|给我|答应|点|时|早|晚", m[4])
+    ):
+        return None
+    return m[2] + m[5]
+
+
+def separate_promises(text):
+    # Only explicitly dated parallel clauses with shared first-person subject.
+    if (
+        not eligible(text)
+        or not re.match(PROMISED, text)
+        or re.search(
+            "他|她|别人|各自|不|没|让|如果|要是|否则|或|改|说|等|先后|之后|然后|才能|前提|除非|可能|再决定|安排|通知|替|转述|必须|(?:公司|设计组|团队|老师|经理)",
+            text,
+        )
+    ):
+        return []
+    parts = [x.strip() for x in re.split("[，,。；;]", text.strip("。！! "))]
+    if not 2 <= len(parts) <= 4:
+        return []
+    for item in parts:
+        if not re.fullmatch(f"(?:{PROMISED})?{DAY}{CLOCK}[一-鿿]{{2,20}}", item):
+            return []
+    return parts
+
+
 def calendar_time(text, now):
     from timeline import deadline
 
     if AMBIGUOUS.search(text) or UNCERTAIN.search(text):
         return None
     # Unqualified parts of the day mean today only. Never silently roll into tomorrow.
+    text = repaired_time(text) or text
     text = EDIT.sub("", text).replace("，", "").replace(" ", "")
     if not re.search("今天|明天|后天|今晚", text):
         text = re.sub("上午|早上|中午|下午|晚上", lambda m: "今天" + m[0], text, count=1)
@@ -91,6 +132,28 @@ class LocalFollow:
             self.db.execute("INSERT OR REPLACE INTO local_grants VALUES(?,?)", (i, self.grant))
         return spoken_time(ts, now)
 
+    def batch(self, parts):
+        """Atomically save validated, literal clauses. Never replace an existing fact."""
+        import sqlite3
+
+        now = int(time.time())
+        dates = [calendar_time(part, now) for part in parts]
+        if not parts or not all(dates) or len(set(dates)) != len(parts):
+            return None
+        try:
+            with self.db:
+                for text, ts in zip(parts, dates):
+                    key = self.db.execute(
+                        "INSERT INTO facts VALUES(NULL,?,?,?,?,?,?,?)",
+                        (text, norm(text), "定时承诺", "承诺", "语音", now, ts + 86400),
+                    ).lastrowid
+                    self.t.store.index(key, text, "定时承诺")
+                    self.db.execute("INSERT INTO followup(id,due) VALUES(?,?)", (key, ts))
+                    self.db.execute("INSERT INTO local_grants VALUES(?,?)", (key, self.grant))
+        except sqlite3.IntegrityError:
+            return None
+        return "、".join(spoken_time(ts, now) for ts in dates)
+
     def items(self):
         if not self.t.enabled:
             return []
@@ -108,4 +171,7 @@ class LocalFollow:
         rows = self.items()
         if rows != self.previous:
             await self.t.v.session.emit("local", items=rows)
+            previous = {row["id"] for row in self.previous or []}
             self.previous = rows
+            return [row["id"] for row in rows if row["id"] not in previous]
+        return []

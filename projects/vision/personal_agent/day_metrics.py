@@ -45,10 +45,14 @@ def report(version):
                 continue
             if parts[0] == "turn" and parts[2] != "None" and float(parts[2]) >= 0:
                 samples["turn"].append(float(parts[2]))
+                if parts[1] in ("once", "watch", "pair", "dual", "split"):
+                    samples["visual_request"].append(float(parts[2]))
                 if name == "qa":
                     samples["qa"].append(float(parts[2]))
             if parts[0] == "frame" and "'action'" in row:
-                samples["lamp"].append(float(parts[2]))
+                samples["visual_action"].append(float(parts[2]))
+                if parts[1] == "lamp":
+                    samples["lamp"].append(float(parts[2]))
             if parts[0] == "tts_proxy":
                 samples["proxy"].append(float(parts[1]))
         data = subprocess.check_output(

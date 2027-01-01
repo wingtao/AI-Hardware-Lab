@@ -256,6 +256,24 @@ class Ledger:
         self.save(data)
         return "；".join(g["target"] + STATUS[g["state"]] + "，共%d次" % g["count"] for g in selected) + "。"
 
+    def progress(self, ids):
+        """Read-only. A playback acknowledgement never proves the wearer acted."""
+        rows = []
+        for g in self.plans:
+            if g["id"] not in ids:
+                continue
+            state = STATUS[g["state"]]
+            matched = [e for e in self.data["events"] if e["id"] == g["id"]]
+            last = matched[-1] if matched else None
+            detail = ""
+            if last and last.get("voice"):
+                detail = "，收到播放回执" if last.get("ack") else "，播放尚未确认"
+            elif last and "note" in last["steps"]:
+                detail = "，已记录"
+            rows.append(f"{g['target']}，{state}，命中{g['count']}次{detail}")
+        line = "。".join(rows)
+        return line if len(line) <= 210 else "。".join(rows[:2]) + "。其他委托可查看记录。"
+
     def report(self, ids, details):
         plans = [g for g in self.plans if not ids or g["id"] in ids]
         lines = [f"#{g['id']} {g['target']} {STATUS[g['state']]} {g['count']}次" for g in plans]

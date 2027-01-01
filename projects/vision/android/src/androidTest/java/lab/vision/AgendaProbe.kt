@@ -30,6 +30,27 @@ class AgendaProbe: Instrumentation() {
                     check(agenda.enabled(owner))
                     check(agenda.reconcile(owner,JSONArray())==0)
                 }
+                "snapshot" -> {
+                    // Host supplies only a synthetic local event, never a credential or a recording.
+                    val raw=android.util.Base64.decode(args.getString("payload"),android.util.Base64.DEFAULT)
+                    val rows=JSONArray(String(raw,Charsets.UTF_8))
+                    check(agenda.enable(owner))
+                    val count=agenda.reconcile(owner,rows)
+                    check(agenda.reconcile(owner,rows)==count)
+                    result.putInt("left",count)
+                    result.putBoolean("exact",agenda.precise())
+                }
+                "reschedule" -> {
+                    check(agenda.enable(owner))
+                    val now=System.currentTimeMillis()
+                    fun item(id:String,seconds:Int)=JSONObject().put("id",id).put("text","模拟报告")
+                        .put("due",now+seconds*1000L)
+                    check(agenda.reconcile(owner,JSONArray().put(item("72",35)).put(item("73",40)))==2)
+                    val next=JSONArray().put(item("74",95))
+                    check(agenda.reconcile(owner,next)==1)
+                    check(agenda.reconcile(owner,next)==1)
+                    result.putLong("due",now+95000)
+                }
                 "schedule" -> {
                     check(agenda.enable(owner))
                     val due=System.currentTimeMillis()+args.getString("delay","30").toLong()*1000

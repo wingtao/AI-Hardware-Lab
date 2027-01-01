@@ -1,4 +1,5 @@
 import asyncio
+import sys
 import time
 import struct
 from verify_day import noisy
@@ -25,7 +26,16 @@ class ASR(Natural):
 
 async def run():
     global duration, start
-    for duration in (520, 760, 650):
+    if "split" in sys.argv:
+        from boundary_cases import EXTRA
+
+        assert EXTRA
+        pcm = noisy("first") + bytes(40800) + noisy("second")
+        choices = (650, 950, 1110, 1250)
+    else:
+        pcm = noisy("pair")
+        choices = (520, 760, 650)
+    for duration in choices:
         runtime = Runtime(Path.cwd())
         memory = SimpleNamespace(runtime=runtime, enabled=True, closed=False)
         a = ASR(SimpleNamespace(runtime=runtime, memory=memory), True)
@@ -41,7 +51,7 @@ async def run():
         await asyncio.wait_for(ready.wait(), 12)
         print("vad", duration)
         start = time.monotonic()
-        buf = bytes(48000) + noisy("pair") + bytes(130000)
+        buf = bytes(48000) + pcm + bytes(130000)
         for i in range(0, len(buf), 1920):
             stamp = struct.pack(">Q", int(time.monotonic() * 1000))
             if not i % 19200:

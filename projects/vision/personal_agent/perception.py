@@ -88,6 +88,7 @@ class Perception:
         self.rms = 0
         self.boundary = None
         self.last_early = -1000
+        self.low_probe = None
         self.epoch = 0
 
     def start(self):
@@ -286,7 +287,30 @@ class Perception:
             and now - self.last_early >= 60
         ):
             return 2
+        if (
+            self.interval == 22
+            and t
+            and t.enabled
+            and self.last_scene is not None
+            and now - self.last_early >= 180
+            and self.low_probe != self.last
+        ):
+            return 5
         return self.interval
+
+    def low_change(self, now, sample):
+        # A single early cheap probe per ordinary window. A substantial change still
+        # needs a stable second frame. Do not spin on motion, or on a static background.
+        if self.interval != 22 or now - self.last >= 22:
+            return True
+        before = self.last_scene
+        if before is None or sum(abs(a - b) for a, b in zip(before, sample)) < 35 * len(sample):
+            self.low_probe = self.last
+            return False
+        if getattr(self, "low_candidate", None) == self.last:
+            self.low_probe = self.last
+        self.low_candidate = self.last
+        return True
 
     async def consider(self):
         goals = getattr(self.voice, "goals", None)
@@ -318,6 +342,8 @@ class Perception:
         epoch = self.epoch
         turn = getattr(self.voice, "serial", 0)
         sample, image = await asyncio.to_thread(prepare, frame[2])
+        if not self.low_change(now, sample):
+            return
         stable = not changed(self.prev, sample)
         self.prev = sample
         if (

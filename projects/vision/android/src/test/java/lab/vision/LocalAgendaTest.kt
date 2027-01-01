@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LocalAgendaTest {
+    @Test fun confirmOnlyCurrentSchedule() {
+        val ids = listOf("9","10")
+        assertEquals("ok", localConfirmation("ok",ids,ids.toSet(),true))
+        assertNotEquals("ok", localConfirmation("ok",ids,setOf("9"),true))
+        assertNotEquals("ok", localConfirmation("ok",ids,ids.toSet(),false))
+        assertNotEquals("ok", localConfirmation("ok",emptyList(),ids.toSet(),true))
+    }
+
     private val now=200000000L
     private val a=Appointment("1",now,"整理报告")
     private val b=Appointment("2",now+60000,"交设计稿")

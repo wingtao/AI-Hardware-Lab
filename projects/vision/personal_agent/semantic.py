@@ -38,7 +38,7 @@ def serve():
     config = json.loads(sys.stdin.readline())
     restrict_hermes(config)
 
-    from goal_tools import INTENT, CONTROL, EXECUTE, PLAN as DELEGATE, ACT, OBSERVE
+    from goal_tools import INTENT, REVIEW, REVIEW_TOOLS, CONTROL, EXECUTE, PLAN as DELEGATE, ACT, OBSERVE
 
     class PrivateAgent(AIAgent):
         # Hermes parses native function calls. Hand the batch to the authenticated
@@ -88,7 +88,7 @@ def serve():
             row = json.loads(raw)
             notes = row.get("mode") == "minutes"
             mode = row.get("mode")
-            tools = {"delegate": CONTROL, "act": EXECUTE}.get(mode)
+            tools = {"review": REVIEW_TOOLS, "delegate": CONTROL, "act": EXECUTE}.get(mode)
             if notes or tools or mode == "observe":
                 agent = new(True, tools)
             # Project only relevant entries into an isolated official memory snapshot.
@@ -113,6 +113,7 @@ def serve():
                 "scene": SITUATION if "事件" in row else SCENE,
                 "intent": INTENT,
                 "delegate": DELEGATE,
+                "review": REVIEW,
                 "act": ACT,
                 "observe": OBSERVE,
                 "minutes": SUMMARY,
@@ -194,7 +195,11 @@ class Router:
     async def infer(self, data):
         import asyncio
 
+        import time
+
+        started = time.monotonic()
         await self.warm()
+        print("voice_ms worker_wait", round(1000 * (time.monotonic() - started)), flush=True)
         request = json.loads(data)
         mode = request.get("mode")
         async with self.lock:
@@ -203,7 +208,9 @@ class Router:
                 result = json.loads(
                     await asyncio.wait_for(
                         self.read(b"PA_RESULT "),
-                        18 if mode in ("minutes", "delegate", "act", "observe", "moment", "reflect") else 6,
+                        18
+                        if mode in ("minutes", "review", "delegate", "act", "observe", "moment", "reflect")
+                        else 6,
                     )
                 )
                 counts = result.pop("_usage", [0, 0, 0])
@@ -211,7 +218,7 @@ class Router:
                     print(
                         "pa_usage",
                         mode
-                        if mode in ("minutes", "delegate", "act", "observe", "moment", "reflect")
+                        if mode in ("minutes", "review", "delegate", "act", "observe", "moment", "reflect")
                         else "sound"
                         if mode == "sound"
                         else "vision"

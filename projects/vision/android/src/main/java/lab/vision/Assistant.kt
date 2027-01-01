@@ -48,6 +48,7 @@ private fun nonce() = UUID.randomUUID().toString().replace("-", "")
 internal class Assistant(private val ctx: Activity, root: LinearLayout) {
     private val prefs = ctx.getSharedPreferences("vision_pa", Context.MODE_PRIVATE)
     private val agenda = LocalAgenda(ctx)
+    private var scheduledIds = emptySet<String>()
     private var afterPermission: (() -> Unit)? = null
     private val loop = Handler(Looper.getMainLooper())
     private val playback = Handler(Looper.getMainLooper())
@@ -85,6 +86,7 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
     }
 
     fun clearAgenda() {
+        scheduledIds = emptySet()
         runCatching { agenda.revoke() }
     }
 
@@ -133,7 +135,7 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
             .setMultiChoiceItems(arrayOf("自动记忆与时间线 · 整理承诺、纪要和待办",
                 "多项委托 · 最多 6 项，30 分钟或 300 次采样，断线暂停。声音委托需开主动建议",
                 "主动建议 · 环境声、场景和临期承诺。最多 60 次判断，声音分类另计",
-                "节省用量 · 场景采样间隔从 8 秒延长到 22 秒",
+                "节省用量 · 通常每 22 秒检查，明显变化时每 3 分钟最多提前一次",
                 "本机定时提醒 · 需开启记忆。仅新承诺，按北京时间到点通知。加密保存在手机，退出后不采集，取消勾选即清除"),choices) { dialog,i,on ->
                     choices[i]=on
                     if (i==0 && !on) {
@@ -217,6 +219,7 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
     }
 
     fun connect(sender: (String) -> Boolean, playing: () -> Boolean, silencer: (Boolean) -> Unit, isolated: () -> Boolean) {
+        scheduledIds = emptySet()
         headset = isolated
         send = sender
         busy = playing
@@ -251,7 +254,16 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
             }
             "info" -> note.text = msg.optString("text")
             "local" -> if (timelineFlag(flags)=="1" && agenda.enabled(identity)) {
-                runCatching { agenda.reconcile(identity,msg.getJSONArray("items")) }
+                scheduledIds = emptySet()
+                runCatching {
+                    val rows = msg.getJSONArray("items")
+                    val count = agenda.reconcile(identity, rows)
+                    val now = System.currentTimeMillis()
+                    val future = (0 until rows.length()).map { rows.getJSONObject(it) }
+                        .filter { it.getLong("due") > now }.map { it.getString("id") }.toSet()
+                    if (count == future.size) scheduledIds = future
+                    count
+                }
                     .onSuccess { count ->
                         if (agenda.permitted()) debug.text="本机待提醒 "+count+if(agenda.precise()) " 项" else " 项 · 系统可能延迟"
                         else note.text="系统通知已关闭，本地提醒已停用"
@@ -287,7 +299,12 @@ internal class Assistant(private val ctx: Activity, root: LinearLayout) {
                 speakWhenIdle(pending,text,expires)
             }
             "say" -> {
-                val text=msg.optString("text")
+                val required = msg.optJSONArray("requiresLocal")
+                val text = if (required == null) msg.optString("text") else {
+                    val ids = (0 until required.length()).map { required.optString(it) }
+                    val allowed = timelineFlag(flags)=="1" && agenda.grant(identity)!=null
+                    localConfirmation(msg.optString("text"), ids, scheduledIds, allowed)
+                }
                 if (pending.isNotEmpty() && !pending.startsWith("reply")) { note.text=text; return }
                 stopAudio()
                 note.text=text
