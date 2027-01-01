@@ -11,7 +11,7 @@ from realtime import Realtime
 from semantic import Router, prompt
 from minutes import invitation
 from perception import Perception
-from local_follow import eligible, EDIT, separate_promises, repaired_time
+from local_follow import calendar_time, eligible, EDIT, separate_promises, repaired_time
 
 TOOLS = [
     {
@@ -55,9 +55,13 @@ SENSITIVE = re.compile(
 )
 
 
+PERSONAL_TIME = re.compile("我(?:什么时候|哪天|几点|何时|啥时候)")
+
+
 def simple_question(text):
     return bool(
         len(text) <= 64
+        and not PERSONAL_TIME.search(text)
         and not re.search(
             "记|提醒|通知|帮我|忘|关闭|停止|取消|不要|留意|任务|待办|承诺|保存|删除|发给|发送|答应|计划|刚才|之前|昨天|我的|之后|以后|后来|最后|做完|还有|最终|会上|分配|交完|送完|说定|我说|会议|工作|旁听|授权|隐私|例子|假如|如果|他说|她说|台词|模仿|转述|叫我|录音|指令|委托|以后|下次|我喜欢|我想|我在|我有|我会|我准备|我打算|我明天|明天我",
             text,
@@ -643,6 +647,8 @@ class Natural(Realtime):
         )
         if op == "chat":
             # Free-form audio cannot attest to mutations not observed by this session.
+            if self.timeline and self.timeline.enabled and PERSONAL_TIME.search(text):
+                return "没查到可以确认的时间。", False
             if editing:
                 return "没有改动定时提醒。请说清原来要做的事和新的时间。", False
             if getattr(self, "goals", None) and re.search(
@@ -720,6 +726,14 @@ class Natural(Realtime):
             if kind == "暂定" and len(text) <= 160:
                 quote = text
             revision = bool(self.follow and old and self.follow.owns(key) and EDIT.search(text))
+            now = int(time.time())
+            if revision and (
+                not self.timeline
+                or not self.timeline.enabled
+                or not eligible(text, True)
+                or not calendar_time(text, now)
+            ):
+                return "新时间没确定，保留了原提醒。", False
             if self.follow and (kind in ("承诺", "计划") or revision) and eligible(text, revision):
                 kind = "承诺"
                 quote = text.strip(" ，。！.")
@@ -732,12 +746,10 @@ class Natural(Realtime):
                     ).fetchone()[0]
                     self.timeline.track(new_id, quote, kind)
                     if self.follow and kind == "承诺":
-                        scheduled = self.follow.track(new_id, text, revision)
+                        scheduled = self.follow.track(new_id, text, revision, now=now)
                 await s.emit("saved", kindName=kind)
                 if scheduled:
                     return ("好，改到" if old else "记下了，") + scheduled + "。", bool(old)
-                if revision:
-                    return "时间没确定，原来的定时提醒已取消。", True
                 if not self.follow and self.timeline and kind == "承诺" and re.search("点|分钟|小时", text):
                     return "记下了这件事。本机定时提醒没有开启。", bool(old)
                 if self.follow and kind == "承诺" and re.search("点|分钟|小时", text):

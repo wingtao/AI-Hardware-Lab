@@ -122,8 +122,7 @@ class LocalFollow:
             ).fetchone()
         )
 
-    def track(self, i, text, revision):
-        now = int(time.time())
+    def track(self, i, text, revision, *, now):
         ts = calendar_time(text, now)
         if not eligible(text, revision) or not ts:
             return None

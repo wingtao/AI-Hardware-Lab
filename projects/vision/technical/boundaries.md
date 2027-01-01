@@ -93,3 +93,18 @@ ss -ltnH 'sport = :8767' | grep 127.0.0.1
 ## 复核证据
 
 在同一 pa 目录中运行 `python3 build/score_boundary.py b16` 和 `python3 build/score_boundary.py f17`，参数使用现场的日志前缀。[规则脚本](../personal_agent/score_boundary.py)只从测试事件和合成回读核对时刻、委托数量、静默保护、问答关键词与纪要必需项。observed 表示规则找到对应证据，review 要逐条查缺项，missing 或 incomplete 表示缺日志。不能把命中词数当作正确率。每次保留最初的错误结果，结合实际转写和后续计划人工判断。系统计时观察点与语音端的答复分开检验。
+
+## 额外语句与停顿对照
+
+复现整批基准时使用提交 3c7f5e6 的服务端。修订版对本机已授权事项改期时，只有在校验新时间后才替换原话。说“交报告的时间换到明天下午两点”后，仍需核对手机收到的新时刻。若语音识别把事项听错或无法匹配，原安排可能还在。
+
+仅在上文的专用测试环境中，使用已备好合成素材和服务端依赖的 pa 目录。两项试验使用临时身份、回环地址与独立存储，均会产生模型调用费用。先明确选择被测版本所在的目录，按 0.16、整批构件顺序分别测新增语句，只对整批构件做一次停顿试验。不能用正式用户录音。
+
+```sh
+rev=rollback-0.17-base
+export PYTHONPATH="$(readlink -f "$rev"):$PWD/build"
+hermes/.venv/bin/python -Bu -m verify_fresh new
+hermes/.venv/bin/python -Bu -m verify_vad synthetic
+```
+
+[语音对照](../personal_agent/verify_vad.py)核对模型实际返回的端点类型，换独立身份测试简短取消。每个条件都要逐条核对转写、计划列表、静默记录、播报与取消后画面。仅收到“好的”不能判定两项都已执行。

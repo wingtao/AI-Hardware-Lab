@@ -48,6 +48,19 @@ class FollowTests(IsolatedAsyncioTestCase):
         self.t.close_item(dict(id=int(second["id"]), state="取消"), "取消发报告", self.t.context("报告"))
         self.assertFalse(self.local.items())
 
+    async def test_revision_preserves_schedule_until_a_unique_time_is_known(self):
+        await self.fact("我答应明天上午九点交报告")
+        [first] = self.local.items()
+        key = int(first["id"])
+        for change in ["交报告的时间换到明天", "交报告改到明天下午两点或四点", "交报告改到明天三点"]:
+            _, changed = await self.fact(change, key)
+            self.assertFalse(changed)
+            self.assertEqual([first], self.local.items())
+        _, changed = await self.fact("交报告的时间换到明天下午两点", key)
+        self.assertTrue(changed)
+        [second] = self.local.items()
+        self.assertEqual(first["due"] + 5 * 3600000, second["due"])
+
     async def test_reconnect_rotate_revoke_forget(self):
         await self.fact("我答应十分钟内写报告")
         self.assertTrue(self.local.items())
@@ -155,6 +168,8 @@ class FollowTests(IsolatedAsyncioTestCase):
             self.assertTrue(simple_question(text))
         for text in [
             "我之前答应了什么？",
+            "我什么时候去送展板？",
+            "我几点交报告？",
             "你可以帮我提醒吗",
             "会议有什么结果",
             "你好，忘记刚才的任务",
