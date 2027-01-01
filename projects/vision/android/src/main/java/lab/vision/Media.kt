@@ -59,7 +59,10 @@ internal fun pcmPeak(data: ByteArray, size: Int): Int {
     return peak
 }
 
-internal class Voice(private val context: android.content.Context) {
+internal class Voice(
+    private val context: android.content.Context,
+    private val window: AudioWindow? = null
+) {
     private val rate = 24000
     private val pcm = AudioFormat.ENCODING_PCM_16BIT
     private val mono = AudioFormat.CHANNEL_IN_MONO
@@ -89,7 +92,8 @@ internal class Voice(private val context: android.content.Context) {
         else -> "系统音频"
     }
 
-    fun start(socket: WebSocket?, single: Boolean, fail: (String) -> Unit, recorded: () -> Unit) {
+    // Only allocate native devices here. No input is sampled until start().
+    fun prepare() {
         if (context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             throw SecurityException("Microphone permission revoked")
         }
@@ -112,6 +116,13 @@ internal class Voice(private val context: android.content.Context) {
             .build()
         speaker = output
         output.play()
+    }
+
+    fun start(socket: WebSocket?, single: Boolean, fail: (String) -> Unit, recorded: () -> Unit) {
+        if (mic == null) prepare() // audio-only minutes
+        val input = requireNotNull(mic)
+        val output = requireNotNull(speaker)
+        if (window?.valid(SystemClock.elapsedRealtime()) == false) return
         input.startRecording()
         check(input.recordingState == AudioRecord.RECORDSTATE_RECORDING)
         thread(name = "pcm-out") {
@@ -140,6 +151,11 @@ internal class Voice(private val context: android.content.Context) {
                     // Preserve the 40 ms packet size even when a driver returns partial reads.
                     var n = 0
                     while (n < data.size) {
+                        // Stop even on a zero-byte read or delayed UI watchdog.
+                        if (window?.valid(SystemClock.elapsedRealtime()) == false) {
+                            gate.use { input.stop() }
+                            return@thread
+                        }
                         val count = gate.use {
                             input.read(data, n, data.size - n, AudioRecord.READ_NON_BLOCKING)
                         } ?: return@thread
@@ -151,8 +167,13 @@ internal class Voice(private val context: android.content.Context) {
                     val value = pcmPeak(data, n)
                     peak.updateAndGet { maxOf(it, value) }
                     if (socket != null) {
+                        val now = SystemClock.elapsedRealtime()
+                        if (window?.valid(now) == false) {
+                            gate.use { input.stop() }
+                            return@thread
+                        }
                         if (socket.queueSize() >= 600000 ||
-                            !socket.send(packet('A', SystemClock.elapsedRealtime(), data, n))) {
+                            !socket.send(packet('A', now, data, n))) {
                             if (!gate.closed) fail("音频上传失败，请检查网络")
                             break
                         }

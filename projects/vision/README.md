@@ -1,5 +1,7 @@
 # 随身视觉 AI 助手
 
+[Android 0.19 热点取图与恢复](technical/android-0.19.md) · [版本验收](progress/android-0.19.md)
+
 [Android 0.18 使用与隐私](technical/android-0.18.md) · [安装和验证](progress/android-0.18.md)
 
 [0.18.1 委托状态查询与验收](progress/assistant-0.18.1.md) · [实机核对](technical/progress-queries.md)

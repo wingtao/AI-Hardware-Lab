@@ -2,7 +2,6 @@ package lab.vision
 
 import java.net.ServerSocket
 import java.net.SocketException
-import okhttp3.OkHttpClient
 import okio.Buffer
 import org.junit.Assert.*
 import org.junit.Test
@@ -92,8 +91,7 @@ class BoardTest {
                 }
             } catch (e: SocketException) { if (!server.isClosed) throw e }
         }
-        val local = OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY)
-            .readTimeout(1500, TimeUnit.MILLISECONDS).addInterceptor { chain ->
+        val local = boardClient().newBuilder().addInterceptor { chain ->
             val req = chain.request()
             chain.proceed(req.newBuilder().url("http://127.0.0.1:${server.localPort}${req.url.encodedPath}").build())
         }.build()
@@ -109,15 +107,16 @@ class BoardTest {
         }
     }
 
-    @Test fun longerRecoveryOnlyForLocalBoardPreview() {
+    @Test fun boundedSilentRecovery() {
         assertEquals(FrameState.ACTIVE, frameState(1499, true))
         assertEquals(FrameState.RETRYING, frameState(1500, true))
         assertEquals(FrameState.RETRYING, frameState(7999, true))
-        assertEquals(FrameState.STOP, frameState(8000, true))
+        assertEquals(FrameState.RETRYING, frameState(13999, true))
+        assertEquals(FrameState.STOP, frameState(14000, true))
         assertEquals(FrameState.ACTIVE, frameState(2999, false))
         assertEquals(FrameState.STOP, frameState(3000, false))
-        assertEquals("取图超时", boardIssue(java.net.SocketTimeoutException()))
-        assertEquals("画面格式异常", boardIssue(java.net.ProtocolException()))
+        assertEquals("开发板 HTTP 取图超时", boardIssue(java.net.SocketTimeoutException()))
+        assertEquals("开发板 JPEG 不完整或格式异常", boardIssue(java.net.ProtocolException()))
     }
 
     @Test(timeout=5000) fun compatibilitySkipsAdvertisedStream() {

@@ -32,6 +32,7 @@ class MainActivity : Activity() {
     private lateinit var previewLabel: TextView
     private lateinit var secondary: LinearLayout
     private lateinit var forget: Button
+    private lateinit var retryButton: Button
     private lateinit var stopButton: Button
     private lateinit var settingsStop: Button
     private val modes = mutableMapOf<String, Button>()
@@ -171,6 +172,7 @@ class MainActivity : Activity() {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         stats = TextView(this).apply { textSize=14f }
+        retryButton = root.action("重试") {}.apply { visibility = View.GONE }
         modes["live"] = root.action("AI 对话") { begin("live") }.apply {
             textSize=19f;setTextColor(Color.WHITE)
             backgroundTintList=android.content.res.ColorStateList.valueOf(0xff11655c.toInt())
@@ -237,6 +239,8 @@ class MainActivity : Activity() {
     private fun paired() = pairing.matches(endpoint) || localToken.isNotEmpty()
 
     private fun idle() {
+        retryButton.visibility = View.GONE
+        retryButton.setOnClickListener(null)
         settingsStop.visibility=View.GONE
         val linked=paired()
         forget.visibility=if (linked) View.VISIBLE else View.GONE
@@ -325,7 +329,7 @@ class MainActivity : Activity() {
         recentButton.visibility = if (next.recent.isEmpty()) View.GONE else View.VISIBLE
     }
 
-    private fun begin(selection: String, base: String=endpoint, key: String="") {
+    private fun begin(selection: String, base: String=endpoint, key: String="", recovering: Boolean=false) {
         val privateSession=selection=="private"
         val mode=if (privateSession) "live" else selection
         if (active?.mode == mode || pending != null) return
@@ -346,7 +350,9 @@ class MainActivity : Activity() {
             requestPermissions(missing.toTypedArray(), 1)
             return
         }
-        val run = Run(mode,privateSession,base,key)
+        retryButton.visibility = View.GONE
+        retryButton.setOnClickListener(null)
+        val run = Run(mode,privateSession,base,key,recovering)
         modeLabel.text=when {
             privateSession -> "私密问答  ·  本次不使用个人记忆"
             mode=="live" -> assistant.mode(endpoint)+"  ·  前台音视频"
@@ -405,10 +411,11 @@ class MainActivity : Activity() {
 
     private class Preview(val stamp: Long, val bitmap: Bitmap, val bytes: ByteArray, val stream: Boolean)
 
-    private inner class Run(val mode: String, privateSession: Boolean, val base: String, var key: String) : WebSocketListener() {
+    private inner class Run(val mode: String, private val privateSession: Boolean, val base: String, var key: String, val recovering: Boolean) : WebSocketListener() {
         private val useAgent = usesAssistant(mode,privateSession,assistant.enabled)
         private val loop = Handler(Looper.getMainLooper())
         private var feedback: Feedback? = null
+        private var preparingVoice = false
         private var startingVoice = false
         private var acknowledged = 0
         private var board: Board? = null
@@ -426,13 +433,17 @@ class MainActivity : Activity() {
         private var ready = false
         private var last = SystemClock.elapsedRealtime()
         private var retrying = false
+        private var slowFrame = false
+        private val audioWindow = AudioWindow()
+        private var readyAt: Long? = null
+        private val waitingGateway = "已有画面 · 等待网关和模型就绪 · 未收音"
         private var frames = 0
         private var sent = 0
         private var previousMode = AudioManager.MODE_NORMAL
         private var bluetooth = false
         @Volatile private var closed = false
 
-        fun stop(reason: String) {
+        fun stop(reason: String, offerRetry: Boolean = false) {
             if (active !== this) return
             closed = true
             active = null
@@ -445,7 +456,7 @@ class MainActivity : Activity() {
             runCatching { ws?.cancel() }
             if (useAgent) runCatching { assistant.close() }
             voice?.close()
-            if (voice != null) {
+            if (preparingVoice || voice != null) {
                 if (Build.VERSION.SDK_INT >= 31 && bluetooth) runCatching { audio.clearCommunicationDevice() }
                 runCatching { audio.mode = previousMode }
             }
@@ -457,6 +468,7 @@ class MainActivity : Activity() {
             controls.forEach { it.isEnabled = true }
             modes.values.forEach { it.isEnabled = true }
             key=""
+            previewLabel.text = "相机和麦克风已关闭"
             previewLabel.visibility=View.VISIBLE
             secondary.visibility=View.VISIBLE
             modes.getValue("live").visibility=View.VISIBLE
@@ -467,9 +479,23 @@ class MainActivity : Activity() {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             status.text = reason
             stats.text = report
+            if (offerRetry && mode != "check") {
+                retryButton.text = when {
+                    privateSession -> "重试本次私密问答"
+                    mode == "live" -> "重试 AI 对话"
+                    mode == "echo" -> "重试回声"
+                    mode == "local" -> "重试本机自检"
+                    else -> "重试预览"
+                }
+                val selection = if (privateSession) "private" else mode
+                retryButton.setOnClickListener { begin(selection) }
+                retryButton.visibility = View.VISIBLE
+                if (mode == "live" && !privateSession) modes.getValue("live").visibility = View.GONE
+                showSettings(false)
+            }
         }
 
-        private fun fail(message: String) { loop.post { stop(message) } }
+        private fun fail(message: String) { loop.post { stop(message, true) } }
 
         private fun connectGateway(): Boolean {
             val request = try {
@@ -485,7 +511,7 @@ class MainActivity : Activity() {
                 return false
             }
             ws = http.newWebSocket(request, this)
-            loop.postDelayed({ if (!ready) stop("网关或模型连接超时") }, 16000)
+            loop.postDelayed({ if (!ready) stop("网关或模型未就绪 · 请检查手机上网和网关连接", true) }, 16000)
             return true
         }
 
@@ -536,8 +562,13 @@ class MainActivity : Activity() {
                 val selected = try { BoardSetting(ip.text.toString().trim(), compatible.isChecked) }
                 catch (_: IllegalArgumentException) { return stop("请输入开发板的局域网 IP，只填数字和点") }
                 selectedBoard = selected
-                val cam = Board(selected.ip, compatible = selected.compatible)
+                val cam = Board(selected.ip, compatible = selected.compatible,
+                    snapshotsOnly = selected.compatible || recovering)
+                previewLabel.text = if (recovering) "画面中断 · 已停麦" else "正在连接开发板"
+                previewLabel.visibility = View.VISIBLE
+                status.text = "正在读取开发板画面 · 未收音"
                 board = cam
+                last = SystemClock.elapsedRealtime()
                 poll(cam)
             } else {
                 val cam = Camera.open()
@@ -554,33 +585,58 @@ class MainActivity : Activity() {
                 cam.startPreview()
                 loop.post { phone() }
             }
-            if ((mode == "echo" || mode == "live") && !connectGateway()) return
+            if (!external && (mode == "echo" || mode == "live") && !connectGateway()) return
             watchdog()
         }
 
-        private fun watchdog() {
+        // Close the old socket as well as the recorder. A delayed reply,
+        // interrupted utterance or stale frame must never enter the next turn.
+        private fun lostVision() {
             if (closed) return
-            if (feedback?.finishedCapture == true) return
-            val cam = board
-            val age = SystemClock.elapsedRealtime() - last
-            when (frameState(age, cam != null && mode.isEmpty())) {
-                FrameState.STOP -> {
-                    if (cam == null) return stop("画面中断，已停止")
-                    val reason = cam.issue ?: "未收到新画面"
-                    val hint = if (compatible.isChecked) "检查热点设备和 IP" else "可试热点兼容模式"
-                    return stop("$reason，已停止 · $hint")
-                }
-                FrameState.RETRYING -> {
-                    if (!retrying) {
-                        retrying = true
-                        image.setImageDrawable(null)
-                        stats.text = ""
-                    }
-                    status.text = "${cam?.issue ?: "等待新画面"} · 正在重试（${age / 1000} 秒）"
-                }
-                FrameState.ACTIVE -> Unit
+            if (mode == "live" && board != null && !recovering) {
+                stop("画面中断 · 已停麦")
+                begin(if (privateSession) "private" else mode, recovering = true)
+            } else {
+                stop("画面过期或上传中断，已停止采集 · 请检查网络", true)
             }
-            loop.postDelayed({ watchdog() }, 500)
+        }
+
+        private fun watchdog() {
+            if (closed || feedback?.finishedCapture == true) return
+            // A delayed UI can dequeue this timer before drawLatest even
+            // though the HTTP worker has already decoded a frame. Give that
+            // single pending frame its normal freshness check before timing out.
+            if (!startingVoice && pendingFrame.get() != null) {
+                drawLatest()
+                if (closed) return
+            }
+            val now = SystemClock.elapsedRealtime()
+            if (startingVoice && !audioWindow.valid(now)) return lostVision()
+            val cam = board
+            val age = now - last
+            val state = frameState(age, cam != null, frames == 0)
+            if (state == FrameState.STOP) {
+                if (cam == null) return stop("手机相机未收到新画面，已停止", true)
+                val reason = cam.issue ?: if (slowFrame) "画面传输过慢，无法同步语音" else "未收到新画面"
+                return stop("$reason，已停止 · 请用本机浏览器检查开发板 /capture", true)
+            }
+            if (!startingVoice && readyAt?.let { now - it >= BOARD_WAIT_MS } == true) {
+                val reason = if (preparingVoice) "音频设备准备超时" else "没有可用于收音的新画面"
+                return stop("$reason，已停止", true)
+            }
+            if (state == FrameState.RETRYING && !startingVoice) {
+                if (!retrying) {
+                    retrying = true
+                    image.setImageDrawable(null)
+                    previewLabel.text = "正在重新取图 · 未收音"
+                    previewLabel.visibility = View.VISIBLE
+                    stats.text = ""
+                }
+                val reason = cam?.issue ?: if (slowFrame) "画面过慢" else "等待开发板画面"
+                val message = "$reason · 已等 ${age / 1000} 秒"
+                if (status.text.toString() != message) status.text = message
+            }
+            loop.postDelayed({ watchdog() }, 200)
         }
 
         private fun poll(cam: Board) {
@@ -599,7 +655,7 @@ class MainActivity : Activity() {
                         if (old == null) loop.post { drawLatest() } else old.bitmap.recycle()
                     }
                 } catch (_: Exception) {
-                    if (!closed && !cam.cancelled) fail("取图失败，检查 Wi-Fi、IP 和 /capture")
+                    if (!closed && !cam.cancelled) fail("开发板取图失败，检查 Wi-Fi、IP 和 /capture")
                 }
             }
         }
@@ -608,7 +664,14 @@ class MainActivity : Activity() {
             val item = pendingFrame.getAndSet(null) ?: return
             if (closed || feedback?.finishedCapture == true) return
             val now = SystemClock.elapsedRealtime()
-            if (now - item.stamp >= 2000) return
+            // A slow but decodable image can help diagnose a local preview.
+            // Never relabel a late HTTP response with a new capture timestamp.
+            slowFrame = !freshImage(now, item.stamp)
+            if (slowFrame && mode.isNotEmpty()) {
+                item.bitmap.recycle()
+                return
+            }
+            previewLabel.visibility = View.GONE
             image.setImageBitmap(item.bitmap)
             rate.displayed(now)
             previewInfo = (if (item.stream) "连续流" else "单帧") + " · " + rate.label
@@ -638,28 +701,44 @@ class MainActivity : Activity() {
         }
 
         private fun frame(stamp: Long, bytes: ByteArray) {
-            // A slow but fresh snapshot just reached the screen. Measure the local
-            // preview gap from display, retaining capture time for audio sessions.
-            last = if (board != null && mode.isEmpty()) SystemClock.elapsedRealtime() else stamp
+            val now = SystemClock.elapsedRealtime()
+            if (startingVoice && !audioWindow.valid(now)) return lostVision()
+            if (mode.isNotEmpty() && !freshImage(now, stamp)) return
+            last = now
             frames++
             if (feedback?.finishedCapture == true) return
             // Only a fresh decoded frame can promote an address, never typing or a failed request.
             if (frames == 1) saveHistory(history.afterFrame(selectedBoard))
+            // Wait for a verified board frame before opening a paid session.
+            // Once ready, send a new image before starting any microphone.
+            if (mode.isNotEmpty() && mode != "local" && ws == null && !connectGateway()) return
             val socket = ws
+            if (mode.isNotEmpty() && !startingVoice) {
+                retrying = false
+                if (socket != null && !ready && (frames == 1 || status.text != waitingGateway))
+                    status.text = waitingGateway
+            }
+            if ((mode == "local" || ready) && voice == null) {
+                if (!preparingVoice) prepareDevices()
+                return
+            }
             if (mode == "local") {
+                if (!audioWindow.update(stamp, SystemClock.elapsedRealtime())) return lostVision()
                 prepareVoice(null)
             } else if (mode.isEmpty()) {
-                if (frames == 1 || retrying) {
+                if (frames == 1 || retrying || slowFrame) {
                     status.text = when {
+                        slowFrame -> "本地预览延迟超过 2 秒 · 未收音"
                         retrying -> "画面已恢复 · 未收音"
                         board != null -> "本地预览 · IP 已记住 · 未收音"
                         else -> "本地预览 · 未收音"
                     }
-                    retrying = false
+                    retrying = slowFrame
                 }
             } else if (socket != null && ready && upload.allow(SystemClock.elapsedRealtime(), socket.queueSize())) {
-                if (!socket.send(packet('J', stamp, bytes))) return stop("上传失败")
+                if (!socket.send(packet('J', stamp, bytes))) return stop("网关画面上传失败", true)
                 sent++
+                if (!audioWindow.update(stamp, SystemClock.elapsedRealtime())) return lostVision()
                 prepareVoice(socket)
             }
             if (!closed && voice == null && stamp >= nextStats) {
@@ -678,11 +757,14 @@ class MainActivity : Activity() {
             }
         }
 
-        private fun startVoice(socket: WebSocket?) {
+        // AudioRecord/AudioTrack creation can block for seconds on a cold
+        // device. Do not consume the JPEG freshness budget or block Stop.
+        private fun prepareDevices() {
+            if (readyAt == null) readyAt = SystemClock.elapsedRealtime()
+            status.text = "正在准备音频设备 · 未收音"
             try {
                 previousMode = audio.mode
-                val v = Voice(this@MainActivity)
-                voice = v
+                preparingVoice = true
                 audio.mode = AudioManager.MODE_IN_COMMUNICATION
                 if (Build.VERSION.SDK_INT >= 31) runCatching {
                     val device = audio.availableCommunicationDevices.firstOrNull {
@@ -690,6 +772,28 @@ class MainActivity : Activity() {
                     }
                     if (device != null) bluetooth = audio.setCommunicationDevice(device)
                 }
+                thread(name = "prepare-audio") {
+                    val candidate = Voice(this@MainActivity, audioWindow)
+                    val prepared = runCatching { candidate.prepare() }.isSuccess
+                    // This cleanup must survive cancellation of the Run handler.
+                    runOnUiThread {
+                        if (closed || !prepared) {
+                            candidate.close()
+                            if (!closed) stop("无法准备音频，请检查耳机与录音权限", true)
+                        } else {
+                            preparingVoice = false
+                            voice = candidate
+                            status.text = "等待新画面 · 未收音"
+                        }
+                    }
+                }
+            } catch (_: Exception) { stop("无法准备音频，请检查耳机与录音权限", true) }
+        }
+
+        private fun startVoice(socket: WebSocket?) {
+            try {
+                if (!audioWindow.valid(SystemClock.elapsedRealtime())) return lostVision()
+                val v = requireNotNull(voice)
                 val state = Feedback(mode, SystemClock.elapsedRealtime())
                 feedback = state
                 v.start(socket, state.single, ::fail) {
@@ -701,6 +805,7 @@ class MainActivity : Activity() {
                         }
                     }
                 }
+                if (!audioWindow.valid(SystemClock.elapsedRealtime())) return lostVision()
                 refresh(v, state)
             } catch (_: Exception) { stop("无法启动音频，请检查耳机与录音权限") }
         }
@@ -745,6 +850,7 @@ class MainActivity : Activity() {
                     "ready" -> {
                         if (ready) return@post
                         ready = true
+                        readyAt = SystemClock.elapsedRealtime()
                         if (useAgent) assistant.connect({ ws?.send(it) == true },
                             { voice?.playing() != false }, { voice?.muteForReminder = it },
                             { voice?.route() in setOf("蓝牙耳机","有线耳机") })
@@ -759,7 +865,7 @@ class MainActivity : Activity() {
                                 } catch (_: Exception) { return@post stop("未能保存口令，请重新配对") }
                             }
                             stop("已连接 · 可以开始 AI 对话")
-                        } else status.text = "网关已连接 · 正在准备画面与麦克风…"
+                        } else status.text = "网关已连接 · 等待新画面 · 未收音"
                     }
                     "interrupt" -> {
                         if (useAgent) assistant.speaking()
@@ -768,7 +874,7 @@ class MainActivity : Activity() {
                     }
                     "no_key" -> stop("网关未配置模型密钥")
                     "model_error" -> stop("模型拒绝请求，请检查账户和模型权限")
-                    "stale" -> stop("画面过期，请检查网络")
+                    "stale" -> lostVision()
                     else -> if (useAgent && text.startsWith("pa:")) {
                         runCatching { val msg = org.json.JSONObject(text.drop(3))
                             if (msg.optString("type")=="minutes_enter") openMinutes()
@@ -780,7 +886,7 @@ class MainActivity : Activity() {
             }
         }
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            fail(gatewayFailure(t, response?.code))
+            fail("网关 · " + gatewayFailure(t, response?.code))
         }
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
             fail("会话已关闭 ($code)")

@@ -16,18 +16,43 @@ internal fun pollDelayMs(elapsed: Long, compatible: Boolean = false) =
 
 internal enum class FrameState { ACTIVE, RETRYING, STOP }
 
-// Only local board preview may wait longer. Never extend microphone sessions.
-internal fun frameState(ageMs: Long, boardPreview: Boolean) = when {
-    ageMs >= (if (boardPreview) 8000 else 3000) -> FrameState.STOP
-    boardPreview && ageMs >= 1500 -> FrameState.RETRYING
+// Three bounded HTTP attempts (4 s each) plus backoff. This budget is only
+// for silent acquisition. The server rejects audio more than 2 s from its JPEG.
+internal const val BOARD_WAIT_MS = 14_000L
+internal const val IMAGE_LIFETIME_MS = 2_000L
+internal fun freshImage(now: Long, stamp: Long) = now - stamp in 0 until IMAGE_LIFETIME_MS
+
+// Shared by the UI and the recorder. Never refresh this on a preview-only
+// frame or when the WebSocket queue rejected an upload.
+internal class AudioWindow {
+    private var stamp: Long? = null
+    private var expired = false
+
+    // Expiration is final. A delayed UI callback cannot revive a dead recorder.
+    @Synchronized fun update(time: Long, now: Long): Boolean {
+        if (!freshImage(now, time) || (stamp != null && !valid(now))) return false
+        stamp = time
+        return true
+    }
+
+    @Synchronized fun valid(now: Long): Boolean {
+        val image = stamp ?: return false
+        if (now - image >= IMAGE_LIFETIME_MS) expired = true
+        return !expired
+    }
+}
+
+internal fun frameState(ageMs: Long, external: Boolean, first: Boolean = false) = when {
+    ageMs >= (if (external) BOARD_WAIT_MS else if (first) 8000L else 3000L) -> FrameState.STOP
+    external && ageMs >= 1500 -> FrameState.RETRYING
     else -> FrameState.ACTIVE
 }
 
-internal fun boardIssue(error: IOException) = when (error) {
-    is java.io.InterruptedIOException -> "取图超时"
+internal fun boardIssue(error: IOException, connected: Boolean = true) = when (error) {
+    is java.io.InterruptedIOException -> if (connected) "开发板 HTTP 取图超时" else "连接开发板超时"
     is java.net.NoRouteToHostException -> "无法到达开发板"
     is java.net.ConnectException -> "无法连接开发板"
-    is ProtocolException -> "画面格式异常"
+    is ProtocolException, is java.io.EOFException -> "开发板 JPEG 不完整或格式异常"
     else -> "取图连接中断"
 }
 
@@ -83,12 +108,29 @@ internal fun nextJpeg(source: BufferedSource): ByteArray {
     return image
 }
 
+private class Attempt { @Volatile var connected = false }
+
+// Keep system routing for numeric LAN addresses (including a tethered client).
+// Do not bind the process to Wi-Fi: the gateway can be using cellular data.
+internal fun boardClient() = OkHttpClient.Builder().followRedirects(false)
+    .proxy(Proxy.NO_PROXY).retryOnConnectionFailure(false)
+    .connectTimeout(2, TimeUnit.SECONDS).readTimeout(3500, TimeUnit.MILLISECONDS)
+    .addNetworkInterceptor { chain ->
+        chain.request().tag(Attempt::class.java)?.connected = true
+        chain.proceed(chain.request())
+    }
+    .addInterceptor { chain ->
+        val request = chain.request()
+        if (request.url.encodedPath == "/stream")
+            chain.withReadTimeout(1100, TimeUnit.MILLISECONDS).proceed(request)
+        else chain.proceed(request)
+    }.build()
+
 internal class Board(
     ip: String,
-    private val http: Call.Factory = OkHttpClient.Builder().followRedirects(false)
-        .proxy(Proxy.NO_PROXY).connectTimeout(1500, TimeUnit.MILLISECONDS)
-        .readTimeout(1500, TimeUnit.MILLISECONDS).build(),
-    private val compatible: Boolean = false
+    private val http: Call.Factory = boardClient(),
+    private val compatible: Boolean = false,
+    private val snapshotsOnly: Boolean = compatible
 ) {
     private val snapshot = Request.Builder().url(cameraUrl(ip))
         .header("Connection", "close").build()
@@ -105,9 +147,9 @@ internal class Board(
         current?.cancel()
     }
 
-    private fun request(req: Request, consume: (Response) -> Unit) {
-        val call = http.newCall(req)
-        if (req === snapshot) call.timeout().timeout(2, TimeUnit.SECONDS)
+    private fun request(req: Request, attempt: Attempt, consume: (Response) -> Unit) {
+        val call = http.newCall(req.newBuilder().tag(Attempt::class.java, attempt).build())
+        if (req === snapshot) call.timeout().timeout(4, TimeUnit.SECONDS)
         current = call
         try {
             if (!cancelled) call.execute().use(consume)
@@ -116,14 +158,15 @@ internal class Board(
 
     // One worker per session. Read /capture first so existing boards need no update.
     fun receive(now: () -> Long, display: (Long, ByteArray, Boolean) -> Unit) {
-        var allowStream = !compatible
+        var allowStream = !compatible && !snapshotsOnly
         var retryDelay = 250L
         while (!cancelled) {
             val start = now()
+            val attempt = Attempt()
             var advertised = false
             var httpError: String? = null
             try {
-                request(snapshot) { response ->
+                request(snapshot, attempt) { response ->
                     val body = requireNotNull(response.body)
                     if (!response.isSuccessful) {
                         httpError = "开发板返回 HTTP ${response.code}"
@@ -140,7 +183,7 @@ internal class Board(
                 retryDelay = 250L
             } catch (e: IOException) {
                 if (cancelled) return
-                issue = httpError ?: boardIssue(e)
+                issue = httpError ?: boardIssue(e, attempt.connected)
                 // The UI watchdog bounds the total outage, including blocked reads.
                 Thread.sleep(retryDelay)
                 retryDelay = 500L
@@ -150,7 +193,7 @@ internal class Board(
                 // Fall back to snapshots for the rest of this session if streaming fails.
                 allowStream = false
                 try {
-                    request(stream) { response ->
+                    request(stream, Attempt()) { response ->
                         expect(response.isSuccessful && response.header("Content-Type") ==
                             "multipart/x-mixed-replace; boundary=visionframe")
                         val source = requireNotNull(response.body).source()
